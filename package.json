@@ -1,0 +1,13 @@
+{
+  "name": "realtyreality",
+  "version": "0.1.0",
+  "description": "Realty vs. Reality: what they're asking, next to what 4% a year says.",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env server/index.js",
+    "import": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/import.js",
+    "test": "node --disable-warning=ExperimentalWarning --test"
+  }
+}

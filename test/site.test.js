@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { once } from 'node:events';
+import { verdict, receipt, labelFor } from '../public/js/math.js';
+import { client, toHouse } from '../server/rentcast.js';
+import { openDb, saveHouse, listHouses } from '../server/db.js';
+import { createApp } from '../server/app.js';
+import { seed } from '../server/seed.js';
+
+const near = (a, b, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${a} is not close to ${b}`);
+
+test('reality is 4% a year, compounded', () => {
+  const v = verdict({ purchasePrice: 200000, purchaseDate: '2020-01-01', askPrice: 400000, listedDate: '2021-01-01' }, '2030-01-01');
+  near(v.reality, 200000 * 1.04 ** 10, 60);
+  assert.ok(v.low < v.reality && v.reality < v.high);
+  assert.equal(v.monthsHeld, 12);
+  assert.equal(v.quickFlip, true);
+  assert.equal(v.catchUpYear, 2037); // doubling at 4% takes 17.7 years
+});
+
+test('a fair price is called fair', () => {
+  assert.equal(labelFor(-3), 'Actually reasonable');
+  assert.equal(labelFor(4), 'Basically reality');
+});
+
+test('receipt splits the whole gap and nothing more', () => {
+  const r = receipt([{ cost: 1000 }, { cost: 3000 }], 80000);
+  assert.deepEqual(r.items.map((i) => i.pricedAt), [20000, 60000]);
+  assert.equal(r.unexplained, 76000);
+  assert.equal(receipt([{ cost: 1000 }], -500).items[0].pricedAt, 0);
+  assert.equal(receipt([], 500).cost, 0);
+});
+
+const listing = { id: 'x1', formattedAddress: '1 Test St, Phoenix, AZ 85004', addressLine1: '1 Test St', city: 'Phoenix', state: 'AZ',
+  zipCode: '85004', latitude: 33, longitude: -112, price: 390000, listedDate: '2026-06-01T00:00:00.000Z', listingAgent: { name: 'SECRET AGENT' } };
+const record = { lastSaleDate: '2025-10-01T00:00:00.000Z', lastSalePrice: 210000, owner: { names: ['SECRET OWNER'] },
+  history: { '2010-01-01': { event: 'Sale', date: '2010-01-01T00:00:00.000Z', price: 99000 }, '2025-11-01': { event: 'Sale', date: '2025-11-01T00:00:00.000Z', price: 10 } },
+  taxAssessments: { 2024: { year: 2024, value: 150000 } } };
+
+test('RentCast data: finds the real purchase, skips $10 deeds, drops people\'s names', () => {
+  const { house } = toHouse(listing, record);
+  assert.equal(house.purchasePrice, 210000);
+  assert.equal(house.purchaseDate, '2025-10-01');
+  assert.ok(house.prices.some((p) => p.kind === 'assessed' && p.price === 150000));
+  assert.ok(!JSON.stringify(house).includes('SECRET'));
+});
+
+test('RentCast data: explains why a house is skipped', () => {
+  assert.match(toHouse(listing, {}).skip, /no recorded sale/);
+  assert.match(toHouse(listing, null).skip, /no public record/);
+  assert.match(toHouse(listing, { lastSaleDate: '2026-07-01', lastSalePrice: 380000 }).skip, /already sold/);
+});
+
+test('RentCast client sends the key as a header and stops at its call limit', async () => {
+  let seen;
+  const api = client('k', { maxCalls: 1, fetchFn: async (url, o) => { seen = { url, o }; return Response.json([listing]); } });
+  assert.equal((await api.listings({ city: 'Phoenix', state: 'AZ' })).length, 1);
+  assert.equal(seen.o.headers['X-Api-Key'], 'k');
+  assert.ok(!seen.url.includes('k='));
+  await assert.rejects(api.record('x'), /limit/);
+});
+
+test('importing the same house twice updates the price instead of duplicating it', () => {
+  const db = openDb(':memory:');
+  saveHouse(db, toHouse(listing, record).house);
+  saveHouse(db, toHouse({ ...listing, price: 360000 }, record).house);
+  assert.deepEqual(listHouses(db).map((h) => h.askPrice), [360000]);
+});
+
+test('the site', async (t) => {
+  const db = openDb(':memory:');
+  seed(db);
+  const server = createApp(db, { adminToken: 'letmein', trustProxy: true }).listen(0);
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const base = `http://localhost:${server.address().port}`;
+  const call = async (path, body, { ip = '1.1.1.1', ...headers } = {}) => {
+    const r = await fetch(base + path, { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body),
+      headers: { 'x-forwarded-for': ip, ...(body && { 'Content-Type': 'application/json' }), ...headers } });
+    return { status: r.status, data: await r.json().catch(() => null) };
+  };
+  const admin = { Authorization: 'Bearer letmein' };
+
+  await t.test('lists the houses', async () => assert.equal((await call('/api/houses')).data.length, 9));
+
+  await t.test('takes comments but not contact details, links or empty ones', async () => {
+    assert.equal((await call('/api/houses/1/comments', { name: 'Bob', body: '<img src=x> $389,000? In 2026?' })).status, 200);
+    for (const body of ['call 602-555-0100', 'a@b.co', 'see www.example.com', '']) {
+      assert.equal((await call('/api/houses/1/comments', { name: 'Bob', body })).status, 400, body);
+    }
+  });
+
+  await t.test('slows down spam', async () => {
+    const codes = [];
+    for (let i = 0; i < 7; i++) codes.push((await call('/api/houses/2/comments', { name: 'Spam', body: 'again' }, { ip: '9.9.9.9' })).status);
+    assert.equal(codes.at(-1), 429);
+  });
+
+  await t.test('a tag counts after two different people', async () => {
+    const tag = (ip) => call('/api/houses/6/spots', { key: 'barn-door' }, { ip });
+    const find = (r) => r.data.improvements.find((i) => i.key === 'barn-door');
+    assert.equal(find(await tag('2.2.2.2')).counts, false);
+    assert.equal(find(await tag('3.3.3.3')).counts, true);
+  });
+
+  await t.test('three reports hide a comment, and an admin can bring it back', async () => {
+    const id = (await call('/api/houses/3')).data.thread[0].id;
+    for (const ip of ['4.4.4.1', '4.4.4.1', '4.4.4.2']) await call(`/api/comments/${id}/report`, {}, { ip });
+    assert.equal((await call('/api/houses/3')).data.thread.length, 1);
+    await call(`/api/comments/${id}/report`, {}, { ip: '4.4.4.3' });
+    assert.equal((await call('/api/houses/3')).data.thread.length, 0);
+    await call(`/api/admin/comments/${id}`, { action: 'keep' }, admin);
+    assert.equal((await call('/api/houses/3')).data.thread.length, 1);
+  });
+
+  await t.test('posted houses wait for an admin', async () => {
+    const h = { address: '5 New Street', city: 'Mesa', state: 'az', zip: '85201', purchasePrice: '200000', purchaseDate: '2024-01-01',
+      askPrice: '350000', listedDate: '2024-09-01', link: 'https://example.com/x', improvements: ['quartz', 'nonsense'] };
+    assert.equal((await call('/api/houses', { ...h, link: 'javascript:alert(1)' })).status, 400);
+    assert.equal((await call('/api/houses', { ...h, listedDate: '2023-01-01' })).status, 400);
+    assert.equal((await call('/api/houses', h)).status, 200);
+    assert.equal((await call('/api/houses')).data.length, 9);
+    const { houses } = (await call('/api/admin/queue', null, admin)).data;
+    assert.equal((await call(`/api/houses/${houses[0].id}`)).status, 404);
+    await call(`/api/admin/houses/${houses[0].id}`, { action: 'keep' }, admin);
+    assert.equal((await call('/api/houses')).data.length, 10);
+    assert.ok(!JSON.stringify((await call(`/api/houses/${houses[0].id}`)).data).includes('example.com'));
+  });
+
+  await t.test('admin needs the password', async () => {
+    assert.equal((await call('/api/admin/queue')).status, 401);
+    assert.equal((await call('/api/admin/houses/1', { action: 'hide' }, { Authorization: 'Bearer nope' })).status, 401);
+  });
+
+  await t.test('server files and secrets can\'t be fetched', async () => {
+    for (const p of ['/.env', '/..%2f.env', '/..%2fserver%2fdb.js', '/server/db.js', '/data/realty.db']) {
+      const r = await fetch(base + p);
+      const body = await r.text();
+      assert.ok(r.status === 404 || body.startsWith('<!doctype html>'), p);
+    }
+  });
+});
+
+test('nothing in the browser code mentions a secret', () => {
+  const walk = (d) => readdirSync(d).flatMap((f) => (statSync(`${d}/${f}`).isDirectory() ? walk(`${d}/${f}`) : [`${d}/${f}`]));
+  for (const f of walk('public').filter((x) => /\.(js|html|css)$/.test(x))) {
+    assert.doesNotMatch(readFileSync(f, 'utf8'), /RENTCAST|X-Api-Key|ADMIN_TOKEN|process\.env/, f);
+  }
+});
