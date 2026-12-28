@@ -1,5 +1,7 @@
 # Realty vs. Reality
 
+**Live site:** https://realtyreality.realtyvsreality.workers.dev
+
 Compares a house's asking price (Realty) with its starting price plus 4% a year (Reality). People can comment, tag
 the work done, and post houses.
 
@@ -162,7 +164,8 @@ This is not legal advice. Have a lawyer look before real addresses go up.
 
 ## Put it online with Cloudflare
 
-Cloudflare watches this repo and publishes every push to the branch you choose.
+Cloudflare watches this repo and publishes every push to `main`. The database is separate, so publishing never
+touches houses, comments or photos. Connecting a repo doesn't publish by itself: the next push does.
 
 1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages), choose **Create application**, then import this repository.
 2. Name it `realtyreality`, exactly as in `wrangler.jsonc`. Set the production branch to `main`. Leave the build command
