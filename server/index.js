@@ -1,11 +1,11 @@
-import { openDb } from './db.js';
+import { openDb } from './open.js';
 import { seed } from './seed.js';
-import { createApp } from './app.js';
+import { createApp } from './node-server.js';
 
 const env = process.env;
 const db = openDb(env.DB_PATH || 'data/realty.db');
 if ((env.SEED_SAMPLES ?? 'true') !== 'false') {
-  const n = seed(db);
+  const n = await seed(db);
   if (n) console.log(`Added ${n} made-up sample houses.`);
 } else {
   db.exec("DELETE FROM houses WHERE source = 'sample'");

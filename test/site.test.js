@@ -4,8 +4,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { once } from 'node:events';
 import { verdict, receipt } from '../public/js/math.js';
 import { client, toHouse, rank } from '../server/rentcast.js';
-import { openDb, saveHouse, listHouses } from '../server/db.js';
-import { createApp } from '../server/app.js';
+import { saveHouse, listHouses } from '../server/db.js';
+import { openDb } from '../server/open.js';
+import { HEADERS } from '../server/app.js';
+import { createApp } from '../server/node-server.js';
 import { seed } from '../server/seed.js';
 
 const near = (a, b, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${a} is not close to ${b}`);
@@ -85,16 +87,16 @@ test('RentCast client sends the key as a header and stops at its call limit', as
   await assert.rejects(api.record('x'), /limit/);
 });
 
-test('importing the same house twice updates the price instead of duplicating it', () => {
+test('importing the same house twice updates the price instead of duplicating it', async () => {
   const db = openDb(':memory:');
-  saveHouse(db, toHouse(listing, record).house);
-  saveHouse(db, toHouse({ ...listing, price: 360000 }, record).house);
-  assert.deepEqual(listHouses(db).map((h) => h.askPrice), [360000]);
+  await saveHouse(db, toHouse(listing, record).house);
+  await saveHouse(db, toHouse({ ...listing, price: 360000 }, record).house);
+  assert.deepEqual((await listHouses(db)).map((h) => h.askPrice), [360000]);
 });
 
 test('the site', async (t) => {
   const db = openDb(':memory:');
-  seed(db);
+  await seed(db);
   const server = createApp(db, { adminToken: 'letmein', trustProxy: true }).listen(0);
   await once(server, 'listening');
   t.after(() => server.close());
@@ -175,4 +177,9 @@ test('nothing in the browser code mentions a secret', () => {
   for (const f of walk('public').filter((x) => /\.(js|html|css)$/.test(x))) {
     assert.doesNotMatch(readFileSync(f, 'utf8'), /RENTCAST|X-Api-Key|ADMIN_TOKEN|process\.env/, f);
   }
+});
+
+test('Cloudflare serves pages with the same security headers', () => {
+  const file = readFileSync('public/_headers', 'utf8');
+  for (const [k, v] of Object.entries(HEADERS)) assert.ok(file.includes(`  ${k}: ${v}\n`), k);
 });

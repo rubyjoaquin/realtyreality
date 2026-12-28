@@ -31,9 +31,9 @@ const rows = [
     ['bath-refresh', 'quartz', 'subway-tile']],
 ];
 
-export function seed(db) {
+export async function seed(db) {
   if (db.prepare('SELECT COUNT(*) AS n FROM houses').get().n) return 0;
-  rows.forEach(([address, zip, lat, lng, beds, baths, sqft, yearBuilt, bought, boughtAgo, ask, listedAgo, earlier, improvements], i) => {
+  for (const [i, [address, zip, lat, lng, beds, baths, sqft, yearBuilt, bought, boughtAgo, ask, listedAgo, earlier, improvements]] of rows.entries()) {
     const thisYear = new Date().getUTCFullYear();
     const prices = [
       ...earlier.map(([m, price]) => ({ kind: 'sale', date: ago(m), price })),
@@ -43,11 +43,11 @@ export function seed(db) {
         kind: 'assessed', date: `${thisYear - y}-01-01`, price: Math.round((bought * 0.78 * 1.035 ** -y) / 100) * 100,
       })),
     ];
-    saveHouse(db, {
+    await saveHouse(db, {
       source: 'sample', sourceId: `sample-${i}`, address, city: 'Phoenix', state: 'AZ', zip, lat, lng,
       beds, baths, sqft, yearBuilt, purchasePrice: bought, purchaseDate: ago(boughtAgo),
       askPrice: ask, listedDate: ago(listedAgo), prices, improvements,
     });
-  });
+  }
   return rows.length;
 }

@@ -3,7 +3,7 @@
 Compares a house's asking price (Realty) with its starting price plus 4% a year (Reality). People can comment, tag
 the work done, and post houses.
 
-## Run it
+## Run it on your own computer
 
 You need [Node.js](https://nodejs.org) 22.13 or newer. There is nothing to install.
 
@@ -23,7 +23,8 @@ npm test
 cp .env.example .env
 ```
 
-Every key and password goes in `.env`. That file is git-ignored, only the server reads it, and nothing
+On your computer, every key and password goes in `.env`. On Cloudflare, `ADMIN_TOKEN` goes in the dashboard as a
+Secret, and the RentCast key never goes there at all. The `.env` file is git-ignored, only the server reads it, and nothing
 in it is ever sent to a browser. A test fails if browser code so much as mentions a secret.
 
 | Setting | What it does |
@@ -68,9 +69,12 @@ It skips a house, and says why, when it can't find a starting price.
 
 ## How it works
 
+The same site runs two ways. On your computer, Node serves it and the database is a file. On Cloudflare, a Worker
+answers `/api/`, Cloudflare serves everything in `public/`, and the database is D1.
+
 ```
 RentCast ──> scripts/import.js ──┐
-"Post a house" form ──> /admin ──┼──> SQLite file ──> server/app.js ──> browser
+"Post a house" form ──> /admin ──┼──> database ──> server/app.js ──> browser
 sample houses ───────────────────┘
 ```
 
@@ -80,8 +84,12 @@ sample houses ───────────────────┘
 | `server/catalog.js` | The improvements, and their estimated costs. **Edit this one freely** |
 | `server/rentcast.js` | Fetches and cleans RentCast data |
 | `server/ada-county.js` | This year's assessed values for Ada County, Idaho |
-| `server/db.js` | Database tables and queries |
-| `server/app.js` | Web server, API, input checks, rate limits, admin |
+| `server/schema.sql` | The database tables |
+| `server/db.js` | Database queries |
+| `server/app.js` | API, input checks, rate limits, admin. Shared by both versions |
+| `worker.js`, `wrangler.jsonc`, `public/_headers` | The Cloudflare version: entry point, setup, security headers |
+| `server/index.js`, `server/node-server.js`, `server/open.js` | The Node version: entry point, web server, database file |
+| `scripts/export.js` | Copies imported houses from your computer to the live site |
 | `server/seed.js` | The sample houses |
 | `public/js/app.js` | The pages |
 | `public/js/chart.js` | The graph |
@@ -121,7 +129,8 @@ This is not legal advice. Have a lawyer look before real addresses go up.
 3. **RentCast display rights.** We couldn't confirm that every plan allows public display. Ask them.
 4. **Photos.** A photo you took from the street is yours to post. Someone else's listing photo usually isn't, even on a site
    that makes no money.
-5. **Use HTTPS**, set `SECURE_COOKIES=true`, and give `ADMIN_TOKEN` a long random value.
+5. **`ADMIN_TOKEN` controls the whole site.** Make it long and random. Cloudflare handles HTTPS and secure cookies; on any
+   other host, use HTTPS and set `SECURE_COOKIES=true`.
 
 ### Three ways to get real data
 
@@ -131,13 +140,56 @@ This is not legal advice. Have a lawyer look before real addresses go up.
 | A direct MLS feed (RESO Web API) | The official source | Usually needs a licensed broker and MLS approval, and MLS rules may restrict comments beside listings |
 | Community posts plus county records | Free, already built in | Slower, and you check each one |
 
-## Hosting
+## Put it online with Cloudflare
 
-Any host that runs Node and keeps a disk between restarts will do. The database is one file, `data/realty.db`:
-back it up. It is git-ignored, so houses and comments never land in this repo. Hosts that wipe the disk on each deploy will lose your comments.
+Cloudflare watches this repo and publishes every push to the branch you choose.
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/workers-and-pages), choose **Create application**, then import this repository.
+2. Name it `realtyreality`, exactly as in `wrangler.jsonc`. Set the production branch to `main`. Leave the build command
+   empty and the deploy command as `npx wrangler deploy`.
+3. After it deploys, open **Settings → Variables and Secrets**, add `ADMIN_TOKEN` with the type **Secret**, and paste a
+   long random password. Until then, `/admin` is switched off.
+
+Using your own copy? Create a D1 database, put its ID in `wrangler.jsonc` (an ID is not a password), and load the tables:
+
+```bash
+npx wrangler d1 execute realtyreality --remote --file server/schema.sql
+```
+
+### Add more houses to the live site
+
+Import them on your computer first, then:
+
+```bash
+npm run export
+```
+
+```bash
+npx wrangler d1 execute realtyreality --remote --file data/houses.sql
+```
+
+Running it again refreshes prices. It doesn't touch comments, tags or photos, and it won't bring back a hidden house.
+Both the database file and `houses.sql` are git-ignored.
+
+### Try the Cloudflare version before publishing
+
+```bash
+npx wrangler d1 execute realtyreality --local --file server/schema.sql
+```
+
+```bash
+npx wrangler dev
+```
+
+### Other hosts
+
+Any host that runs Node and keeps its disk works too: run `npm start` and back up `data/realty.db`.
+
+### The map
 
 The map uses OpenStreetMap's free public tiles, which are meant for light traffic. Switch to a paid tile service if
-the site takes off: change the tile address in `public/js/app.js` and the image rule at the top of `server/app.js`.
+the site takes off: change the tile address in `public/js/app.js` and the image rule in both `server/app.js` and
+`public/_headers`.
 
 ## Credits
 

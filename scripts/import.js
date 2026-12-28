@@ -4,7 +4,8 @@
 //   npm run import -- --zip 85004 --limit 10
 //   npm run import -- --address "123 Main St, Phoenix, AZ 85004"
 import { parseArgs } from 'node:util';
-import { openDb, saveHouse } from '../server/db.js';
+import { saveHouse } from '../server/db.js';
+import { openDb } from '../server/open.js';
 import { client, toHouse, rank } from '../server/rentcast.js';
 import { assessedNow } from '../server/ada-county.js';
 
@@ -50,7 +51,7 @@ try {
       const now = await assessedNow(record.assessorID).catch(() => null);
       if (now) house.prices.push(now);
     }
-    saveHouse(db, house);
+    await saveHouse(db, house);
     saved++;
     console.log(`  saved    ${listing.formattedAddress}`);
   }
