@@ -35,8 +35,8 @@ const day = (d) => (d ? String(d).slice(0, 10) : null);
 
 /**
  * Turn one listing + one property record into a house, or say why we can't.
- * `since` (a year) starts every house there: from that year's sale if public, else its list price,
- * else its assessed value. That's how houses in private-sale states like Idaho get a starting price.
+ * `since` (a year) allows starting prices from that year on, best first: the last public sale price, the list
+ * price just before a private sale, a list price from that year, the earliest assessed value. That's how houses in private-sale states like Idaho get a starting price.
  * Owner names and agent contacts are in RentCast's data. They are deliberately never copied.
  */
 export function toHouse(listing, record, { since } = {}) {
@@ -56,15 +56,27 @@ export function toHouse(listing, record, { since } = {}) {
   if ([...sales.keys()].some((d) => d >= listedDate)) return { skip: 'already sold since it was listed' };
   let basis = 'sale';
   let start = past.at(-1);
+  let soldDate = null;
   if (since) {
-    const inYear = (d) => d.startsWith(String(since));
-    const listed = Object.entries(listing.history ?? {}).map(([k, e]) => [day(e?.listedDate ?? k), e?.price])
-      .filter(([d, p]) => p && inYear(d) && d < listedDate).sort(([a], [b]) => a.localeCompare(b))[0];
-    const tax = record.taxAssessments?.[since]?.value;
-    start = past.filter(([d]) => inYear(d)).at(-1);
-    if (!start && listed) { start = listed; basis = 'list'; }
-    if (!start && tax) { start = [`${since}-01-01`, tax]; basis = 'assessed'; }
-    if (!start) return { skip: `no ${since} sale, list price or assessed value` };
+    const from = `${since}-01-01`;
+    const lists = Object.entries(listing.history ?? {}).map(([k, e]) => [day(e?.listedDate ?? k), e?.price])
+      .filter(([d, p]) => p && d < listedDate).sort(([a], [b]) => a.localeCompare(b));
+    // The house changed hands but the price is private: use what it was listed for just before.
+    const sold = [record.lastSaleDate, ...Object.values(record.history ?? {}).filter((e) => e?.event === 'Sale').map((e) => e.date)]
+      .map(day).filter((d) => d && d >= from && d < listedDate).sort().at(-1);
+    const beforeSale = sold && lists.filter(([d]) => d >= from && d <= sold && Date.parse(sold) - Date.parse(d) < 548 * 864e5).at(-1);
+    const thatYear = lists.find(([d]) => d.startsWith(since));
+    const tax = Object.entries(record.taxAssessments ?? {}).map(([y, t]) => ({ ...t, year: String(t?.year ?? y) }))
+      .filter((t) => t.value && t.improvements !== 0 && t.year >= String(since) && `${t.year}-01-01` < listedDate)
+      .sort((a, b) => a.year - b.year)[0];
+
+    start = past.filter(([d]) => d >= from).at(-1);
+    // A newer private sale outranks an older public one.
+    if (start && sold > start[0] && beforeSale) start = null;
+    if (!start && beforeSale) { start = beforeSale; basis = 'list'; soldDate = sold; }
+    if (!start && thatYear) { start = thatYear; basis = 'list'; }
+    if (!start && tax) { start = [`${tax.year}-01-01`, tax.value]; basis = 'assessed'; }
+    if (!start) return { skip: `no sale, list price or assessed value from ${since} on` };
   }
   if (!start) return { skip: 'no recorded sale price (some states, like Texas, keep these private)' };
 
@@ -85,7 +97,7 @@ export function toHouse(listing, record, { since } = {}) {
       beds: listing.bedrooms ?? record.bedrooms, baths: listing.bathrooms ?? record.bathrooms,
       sqft: listing.squareFootage ?? record.squareFootage, yearBuilt: listing.yearBuilt ?? record.yearBuilt,
       mls: listing.mlsName ?? null,
-      basis, purchasePrice, purchaseDate, askPrice, listedDate,
+      lot: listing.lotSize ?? record.lotSize, soldDate, basis, purchasePrice, purchaseDate, askPrice, listedDate,
       prices: [
         ...past.map(([date, price]) => ({ kind: 'sale', date, price })),
         ...[...asks].map(([date, price]) => ({ kind: 'ask', date, price })),
@@ -94,4 +106,23 @@ export function toHouse(listing, record, { since } = {}) {
       ],
     },
   };
+}
+
+const lastAsk = (l) => Object.entries(l.history ?? {})
+  .filter(([d, e]) => e?.price && d < day(l.listedDate)).sort(([a], [b]) => a.localeCompare(b)).at(-1)?.[1].price;
+
+/** Best candidates first: relisted for more, biggest jump on top. Then the rest, taking turns by city. */
+export function rank(listings) {
+  const seen = new Set();
+  const used = listings.filter((l) => l.price && l.listedDate && l.listingType !== 'New Construction'
+    && l.yearBuilt && l.yearBuilt < new Date().getUTCFullYear() - 4 && !seen.has(l.id) && seen.add(l.id));
+  const jump = (l) => { const before = lastAsk(l); return before ? l.price / before : 0; };
+  const raised = used.filter((l) => jump(l) > 1).sort((a, b) => jump(b) - jump(a));
+  const byCity = new Map();
+  for (const l of used) if (jump(l) <= 1) byCity.set(l.city, [...(byCity.get(l.city) ?? []), l]);
+  const rest = [];
+  for (let i = 0; rest.length < used.length - raised.length; i++) {
+    for (const group of byCity.values()) if (group[i]) rest.push(group[i]);
+  }
+  return [...raised, ...rest];
 }

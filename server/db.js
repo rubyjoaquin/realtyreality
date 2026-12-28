@@ -27,6 +27,8 @@ export function openDb(path) {
       ask_price INTEGER NOT NULL, listed_date TEXT NOT NULL,
       link TEXT,
       basis TEXT NOT NULL DEFAULT 'sale' CHECK (basis IN ('sale','list','assessed')),
+      lot INTEGER,      -- square feet
+      sold_date TEXT,   -- set when it sold after purchase_date for a price that isn't public
       updated_at TEXT NOT NULL
     );
     -- kind: 'sale' = recorded sale, 'ask' = asking price, 'assessed' = tax-assessed value
@@ -62,8 +64,9 @@ export function openDb(path) {
       PRIMARY KEY (kind, target_id, who)
     );
   `);
-  if (!db.prepare('PRAGMA table_info(houses)').all().some((c) => c.name === 'basis')) {
-    db.exec("ALTER TABLE houses ADD COLUMN basis TEXT NOT NULL DEFAULT 'sale'");
+  const have = new Set(db.prepare('PRAGMA table_info(houses)').all().map((c) => c.name));
+  for (const [name, type] of [['basis', "TEXT NOT NULL DEFAULT 'sale'"], ['lot', 'INTEGER'], ['sold_date', 'TEXT']]) {
+    if (!have.has(name)) db.exec(`ALTER TABLE houses ADD COLUMN ${name} ${type}`);
   }
   db.prepare("INSERT OR IGNORE INTO meta VALUES ('salt', ?)").run(randomBytes(32).toString('hex'));
   return db;
@@ -82,15 +85,15 @@ export function saveHouse(db, h) {
   return transaction(db, () => {
     const { id } = db.prepare(`
       INSERT INTO houses (source, source_id, status, address, city, state, zip, lat, lng, beds, baths,
-        sqft, year_built, mls, purchase_price, purchase_date, ask_price, listed_date, link, basis, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        sqft, year_built, mls, purchase_price, purchase_date, ask_price, listed_date, link, basis, lot, sold_date, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(source_id) DO UPDATE SET purchase_price = excluded.purchase_price,
         purchase_date = excluded.purchase_date, ask_price = excluded.ask_price,
-        listed_date = excluded.listed_date, basis = excluded.basis, updated_at = excluded.updated_at
+        listed_date = excluded.listed_date, basis = excluded.basis, lot = excluded.lot, sold_date = excluded.sold_date, updated_at = excluded.updated_at
       RETURNING id`).get(
       h.source, h.sourceId ?? null, h.status ?? 'visible', h.address, h.city, h.state, h.zip,
       h.lat ?? null, h.lng ?? null, h.beds ?? null, h.baths ?? null, h.sqft ?? null, h.yearBuilt ?? null,
-      h.mls ?? null, h.purchasePrice, h.purchaseDate, h.askPrice, h.listedDate, h.link ?? null, h.basis ?? 'sale',
+      h.mls ?? null, h.purchasePrice, h.purchaseDate, h.askPrice, h.listedDate, h.link ?? null, h.basis ?? 'sale', h.lot ?? null, h.soldDate ?? null,
       new Date().toISOString());
     const add = db.prepare('INSERT OR REPLACE INTO prices VALUES (?,?,?,?)');
     for (const p of h.prices ?? []) add.run(id, p.kind, p.date, p.price);
@@ -109,12 +112,14 @@ const shape = (r) => ({
   lat: r.lat, lng: r.lng, beds: r.beds, baths: r.baths, sqft: r.sqft, yearBuilt: r.year_built,
   mls: r.mls, purchasePrice: r.purchase_price, purchaseDate: r.purchase_date,
   askPrice: r.ask_price, listedDate: r.listed_date, updatedAt: r.updated_at,
-  basis: r.basis, comments: r.comment_count, photoCredit: r.photo_credit,
+  basis: r.basis, lot: r.lot, soldDate: r.sold_date, comments: r.comment_count, photoCredit: r.photo_credit, priorAsk: r.prior_ask,
 });
 
 const SELECT = `SELECT h.*, (SELECT COUNT(*) FROM comments c
   WHERE c.house_id = h.id AND c.status != 'hidden') AS comment_count,
-  (SELECT credit FROM photos p WHERE p.house_id = h.id) AS photo_credit FROM houses h`;
+  (SELECT credit FROM photos p WHERE p.house_id = h.id) AS photo_credit,
+  (SELECT price FROM prices a WHERE a.house_id = h.id AND a.kind = 'ask' AND a.date < h.listed_date
+    AND a.date >= date(h.listed_date, '-24 months') ORDER BY a.date DESC LIMIT 1) AS prior_ask FROM houses h`;
 
 export const listHouses = (db) =>
   db.prepare(`${SELECT} WHERE h.status = 'visible' ORDER BY h.listed_date DESC LIMIT 500`).all()

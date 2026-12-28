@@ -41,7 +41,7 @@ const BASIS = {
 };
 const picture = (house, opts = {}) => (house.photoCredit
   ? h('img', { class: 'art photo', src: `/api/houses/${house.id}/photo`, alt: `Photo of ${house.address}`, loading: 'lazy' })
-  : houseArt(house.id, { flipped: house.verdict.overPct > 5, ...opts }));
+  : houseArt(house.id, { flipped: house.verdict.quickFlip, ...opts }));
 
 const overText = (v) => (v.overPct > 0 ? `${Math.round(v.overPct)}% over reality` : `${Math.abs(Math.round(v.overPct))}% under reality`);
 
@@ -66,7 +66,7 @@ function card(house) {
       h('h3', {}, house.address),
       h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}`, house.source === 'sample' ? h('span', { class: 'sample' }, 'Made-up sample') : null),
       bar('realty', 'Realty', house.askPrice), bar('reality', 'Reality', v.reality),
-      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${BASIS[house.basis].card} ${monthYear(house.purchaseDate)} at ${money(house.purchasePrice)}. ${plural(house.comments, 'comment')}.`)));
+      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${BASIS[house.basis].card} ${monthYear(house.purchaseDate)} at ${money(house.purchasePrice)}. ${house.basis !== 'list' && house.priorAsk && house.priorAsk < house.askPrice ? `Listed before at ${money(house.priorAsk)}. ` : ''}${plural(house.comments, 'comment')}.`)));
 }
 
 async function home() {
@@ -141,7 +141,7 @@ async function housePage(id) {
   const work = h('section'); const thread = h('div');
   const v = house.verdict;
   const facts = [house.beds != null && plural(house.beds, 'bed'), house.baths != null && plural(house.baths, 'bath'),
-    house.sqft && `${house.sqft.toLocaleString('en-US')} sq ft`, house.yearBuilt && `built ${house.yearBuilt}`].filter(Boolean).join(', ');
+    house.sqft && `${house.sqft.toLocaleString('en-US')} sq ft`, house.lot && (house.lot >= 21780 ? `${(house.lot / 43560).toFixed(1)} acre lot` : `${house.lot.toLocaleString('en-US')} sq ft lot`), house.yearBuilt && `built ${house.yearBuilt}`].filter(Boolean).join(', ');
   const update = (fresh) => { house = fresh; drawWork(); drawThread(); };
 
   function drawWork() {
@@ -200,7 +200,8 @@ async function housePage(id) {
 
   drawWork(); drawThread();
   const sales = house.prices.filter((p) => p.kind === 'sale');
-  const tax = house.prices.filter((p) => p.kind === 'assessed').at(-1);
+  const taxes = house.prices.filter((p) => p.kind === 'assessed');
+  const asks = house.prices.filter((p) => p.kind === 'ask');
   const change = house.askPrice - house.purchasePrice;
 
   return { title: house.address, cls: 'page', nodes: [
@@ -213,12 +214,13 @@ async function housePage(id) {
         h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, `${money(house.purchasePrice)} in ${monthYear(house.purchaseDate)}, plus 4% a year`)),
         h('p', { class: 'stamp' }, h('b', {}, overText(v))))),
     h('section', {}, h('h2', {}, house.basis === 'sale' ? 'What they paid' : 'Starting price'),
-      h('p', { class: 'punch' }, `${BASIS[house.basis].did} `, h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}. Listed ${held(v.monthsHeld)} later, ${change < 0 ? 'down' : 'up'} ${money(Math.abs(change))}.`),
-      house.basis === 'sale' ? null : h('p', { class: 'dim' }, 'The sale price isn\'t public for this house.'),
+      h('p', { class: 'punch' }, `${BASIS[house.basis].did} `, h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}${house.soldDate ? `, then sold in ${monthYear(house.soldDate)}` : ''}. Listed ${held(v.monthsHeld)} later, ${change < 0 ? 'down' : 'up'} ${money(Math.abs(change))}.`),
+      house.basis === 'sale' ? null : h('p', { class: 'dim' }, house.soldDate ? 'The sale price isn\'t public, so this uses the last list price before the sale.' : 'No recent sale price is public for this house.'),
       h('div', { class: 'facts' },
-        sales.length && h('dl', {}, h('dt', {}, 'Sales on record'), ...sales.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`))),
-        tax ? h('dl', {}, h('dt', {}, 'Tax-assessed value'), h('dd', {}, `${money(tax.price)} in ${tax.date.slice(0, 4)}`), null) : null,
-        h('dl', {}, h('dt', {}, 'Listed'), h('dd', {}, monthYear(house.listedDate)), house.mls ? h('dd', { class: 'dim' }, `via ${house.mls}`) : null))),
+        sales.length > 0 && h('dl', {}, h('dt', {}, 'Sales on record'), ...sales.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`))),
+        taxes.length ? h('dl', {}, h('dt', {}, 'Tax-assessed value'), taxes.slice(-4).map((t) => h('dd', {}, `${money(t.price)} in ${t.date.slice(0, 4)}`))) : null,
+        h('dl', {}, h('dt', {}, 'List prices'), asks.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`)),
+          asks.at(-1)?.price !== house.askPrice ? h('dd', {}, `${money(house.askPrice)} now`) : null, house.mls ? h('dd', { class: 'dim' }, `via ${house.mls}`) : null))),
     work,
     h('section', {}, h('h2', {}, 'Price history'), priceChart(house)),
     h('section', { class: 'should' }, h('h2', {}, 'At 4% a year'),

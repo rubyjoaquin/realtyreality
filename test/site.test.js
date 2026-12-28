@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { once } from 'node:events';
 import { verdict, receipt } from '../public/js/math.js';
-import { client, toHouse } from '../server/rentcast.js';
+import { client, toHouse, rank } from '../server/rentcast.js';
 import { openDb, saveHouse, listHouses } from '../server/db.js';
 import { createApp } from '../server/app.js';
 import { seed } from '../server/seed.js';
@@ -54,7 +54,26 @@ test('RentCast data: --since falls back to a list price, then the assessed value
   const again = { ...listing, history: { '2022-05-01': { event: 'Sale Listing', listedDate: '2022-05-01T00:00:00Z', price: 450000 } } };
   const listed = toHouse(again, idaho, { since: '2022' }).house;
   assert.deepEqual([listed.basis, listed.purchasePrice], ['list', 450000]);
-  assert.match(toHouse(listing, {}, { since: '2022' }).skip, /no 2022/);
+  assert.match(toHouse(listing, {}, { since: '2022' }).skip, /from 2022 on/);
+});
+
+test('RentCast data: --since uses the earliest assessment after that year when it has to', () => {
+  const later = { taxAssessments: { 2024: { value: 460000 }, 2023: { value: 440000 }, 2021: { value: 300000 } } };
+  const { house } = toHouse(listing, later, { since: '2022' });
+  assert.deepEqual([house.purchasePrice, house.purchaseDate], [440000, '2023-01-01']);
+});
+
+test('RentCast data: a private sale starts from the list price just before it', () => {
+  const l = { ...listing, history: { '2026-01-05': { price: 150000 } } };
+  const { house } = toHouse(l, { lastSaleDate: '2026-02-10T00:00:00Z', lastSalePrice: null, taxAssessments: { 2023: { value: 300000 } } }, { since: '2022' });
+  assert.deepEqual([house.basis, house.purchasePrice, house.soldDate], ['list', 150000, '2026-02-10']);
+});
+
+test('ranking puts relisted-for-more first and drops new builds and repeats', () => {
+  const l = (id, price, before, extra) => ({ id, city: 'Boise', price, yearBuilt: 1980, listedDate: '2026-06-01',
+    history: before ? { '2026-01-01': { price: before } } : {}, ...extra });
+  const out = rank([l('plain', 1), l('small', 110, 100), l('big', 200, 100), l('big', 200, 100), l('new', 5, 1, { yearBuilt: 2026 })]);
+  assert.deepEqual(out.map((x) => x.id), ['big', 'small', 'plain']);
 });
 
 test('RentCast client sends the key as a header and stops at its call limit', async () => {

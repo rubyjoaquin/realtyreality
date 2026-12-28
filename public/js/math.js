@@ -20,7 +20,7 @@ export const grow = (price, years, rate = RATE) => price * (1 + rate) ** years;
  * @param {string|Date} today
  */
 export function verdict(house, today = new Date()) {
-  const { purchasePrice, purchaseDate, askPrice, listedDate, basis = 'sale' } = house;
+  const { purchasePrice, purchaseDate, askPrice, listedDate, basis = 'sale', priorAsk, soldDate } = house;
   const years = yearsBetween(purchaseDate, today);
   const reality = grow(purchasePrice, years);
   const gap = askPrice - reality;
@@ -30,13 +30,16 @@ export function verdict(house, today = new Date()) {
   const yearsNeeded = Math.max(0, Math.log(askPrice / purchasePrice) / Math.log(1 + RATE));
   const catchUpYear = new Date(new Date(purchaseDate).getTime() + yearsNeeded * YEAR_MS).getUTCFullYear();
 
-  const monthsHeld = Math.max(0, Math.round(yearsBetween(purchaseDate, listedDate) * 12));
+  const bought = basis === 'sale' ? purchaseDate : soldDate;
+  const monthsHeld = Math.max(0, Math.round(yearsBetween(bought ?? purchaseDate, listedDate) * 12));
 
   return {
     years, reality, gap, overPct, catchUpYear, monthsHeld,
     low: grow(purchasePrice, years, RATE_LOW),
     high: grow(purchasePrice, years, RATE_HIGH),
-    quickFlip: basis === 'sale' && monthsHeld < QUICK_FLIP_MONTHS && askPrice > purchasePrice,
+    // Over reality, and either resold fast or relisted within two years for at least 15% more.
+    quickFlip: gap > 0 && Boolean((bought && monthsHeld < QUICK_FLIP_MONTHS)
+      || (priorAsk > 0 && askPrice >= priorAsk * 1.15)),
   };
 }
 

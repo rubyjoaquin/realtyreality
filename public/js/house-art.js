@@ -64,7 +64,7 @@ function scene(id, flipped) {
 }
 
 let n = 0;
-/** One drawing, split down the middle: lived-in on the left, flipped on the right. Fairly priced houses keep their color. */
+/** One drawing, split down the middle: lived-in on the left, flipped on the right. Only quick flips get the split. */
 export function houseArt(id, { slider = false, flipped = true } = {}) {
   if (!flipped) return s('svg', { viewBox: '0 0 480 300', class: 'art', role: 'img', 'aria-label': 'Drawing of a colorful house with a tree and flowers' }, scene(id, false));
   const clip = `clip${++n}`;

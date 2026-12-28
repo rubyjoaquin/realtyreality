@@ -41,29 +41,30 @@ in it is ever sent to a browser. A test fails if browser code so much as mention
 npm run import -- --city Phoenix --state AZ --limit 10
 ```
 
-Treasure Valley, 30 houses, starting from 2022, using at most 50 requests:
+Treasure Valley, 30 houses, starting from 2022, using at most 45 requests:
 
 ```bash
-npm run import -- --near 43.60,-116.45 --radius 22 --limit 30 --since 2022 --max-calls 50
+npm run import -- --near 43.60,-116.35 --near 43.60,-116.62 --radius 12 --limit 30 --since 2022 --max-calls 45
 ```
 
 `--zip 83702` and `--address "123 Main St, Boise, ID 83702"` also work.
 
-The importer uses [RentCast](https://www.rentcast.io/api): one request for active listings, then one per house for
-sales and tax assessments. `--limit` is how many houses to save. `--max-calls` is the most requests it may spend.
+The importer uses [RentCast](https://www.rentcast.io/api): one request per search (up to 500 listings), then one
+per house for sales and tax assessments. Houses relisted for more than before go first. New construction is skipped. `--limit` is how many houses to save. `--max-calls` is the most requests it may spend.
 
 ### Starting price
 
-Normally the last recorded sale. Idaho, Texas and some other states keep sale prices private. `--since 2022` starts each house in that
-year from the first of these it finds: a 2022 sale, a 2022 list price, the 2022 assessed value. The house page says which was used.
+Normally the last recorded sale. Idaho, Texas and some other states keep most sale prices private. With `--since 2022` the
+importer uses the first of these it finds, from 2022 on:
 
-Running it again updates asking prices. It does not remove houses that have since sold; hide those in `/admin`
-after someone reports them.
+1. the last public sale price
+2. if it sold for a private price, what it was listed for just before that sale
+3. a 2022 list price
+4. the earliest assessed value
+
+The house page says which was used. A list price is not a sale price: the house may have sold for more or less.
 
 It skips a house, and says why, when it can't find a starting price.
-
-> The importer was written from RentCast's published field names and tested with stand-in data. It has not yet
-> been run against the live service. Try `--limit 2` first.
 
 ## How it works
 
@@ -78,6 +79,7 @@ sample houses ───────────────────┘
 | `public/js/math.js` | All the math. The server and browser share this one file |
 | `server/catalog.js` | The improvements, and their estimated costs. **Edit this one freely** |
 | `server/rentcast.js` | Fetches and cleans RentCast data |
+| `server/ada-county.js` | This year's assessed values for Ada County, Idaho |
 | `server/db.js` | Database tables and queries |
 | `server/app.js` | Web server, API, input checks, rate limits, admin |
 | `server/seed.js` | The sample houses |
@@ -92,7 +94,8 @@ sample houses ───────────────────┘
 - **"They want"** on each improvement is the gap split by likely cost. If gray paint is 30% of the likely cost, it
   gets 30% of the gap. Sellers don't publish this, so the page says it's our arithmetic.
 - **"Reaches the asking price in"** is the year 4% growth would catch up with the asking price.
-- A **quick flip** was relisted within 24 months for more than it cost.
+- A **quick flip** is over reality, and was either relisted within 24 months of being bought, or relisted for at
+  least 15% more than its last list price.
 - Sales under $10,000 are ignored. They're usually family transfers recorded at $10.
 
 The improvement costs are rough guesses, not quotes. Change them in `server/catalog.js`.
@@ -102,7 +105,8 @@ The improvement costs are rough guesses, not quotes. Change them in `server/cata
 - No accounts. A visitor picks a name and comments.
 - Data services don't say what a flipper did, so visitors tag it. A tag counts once two different networks agree.
 - Photos can be added when posting a house, or from `/admin`. Each needs a credit. They are resized in the browser,
-  which also removes the location phones store. Houses without a photo get a drawing.
+  which also removes the location phones store. Houses without a photo get a drawing, and
+  only quick flips get the gray before-and-after version.
 - Posted houses wait in `/admin` until you publish them, with a source link so you can check the numbers.
 - Three reports hide a comment until an admin looks. Reported houses show up in `/admin`.
 - Comments with links, emails or phone numbers are refused, and posting is rate-limited.
@@ -130,7 +134,7 @@ This is not legal advice. Have a lawyer look before real addresses go up.
 ## Hosting
 
 Any host that runs Node and keeps a disk between restarts will do. The database is one file, `data/realty.db`:
-back it up. Hosts that wipe the disk on each deploy will lose your comments.
+back it up. It is git-ignored, so houses and comments never land in this repo. Hosts that wipe the disk on each deploy will lose your comments.
 
 The map uses OpenStreetMap's free public tiles, which are meant for light traffic. Switch to a paid tile service if
 the site takes off: change the tile address in `public/js/app.js` and the image rule at the top of `server/app.js`.
