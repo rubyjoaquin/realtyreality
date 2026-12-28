@@ -1,12 +1,7 @@
 # Realty vs. Reality
 
-A community site that roasts house flips with arithmetic.
-
-- **Realty** is what they're asking.
-- **Reality** is what they paid, plus 4% a year.
-
-Each house page shows what it was bought for, what was done to it, a graph of the price against
-ordinary 3–5% growth, what it should cost at 4%, and a comment section.
+Compares a house's asking price (Realty) with its starting price plus 4% a year (Reality). People can comment, tag
+the work done, and post houses.
 
 ## Run it
 
@@ -16,7 +11,7 @@ You need [Node.js](https://nodejs.org) 22.13 or newer. There is nothing to insta
 npm start
 ```
 
-Open http://localhost:3000. The first run adds nine made-up sample houses, clearly labeled as samples.
+Open http://localhost:3000. The first run adds nine made-up sample houses, labeled as samples.
 
 ```bash
 npm test
@@ -46,17 +41,26 @@ in it is ever sent to a browser. A test fails if browser code so much as mention
 npm run import -- --city Phoenix --state AZ --limit 10
 ```
 
-`--zip 85004` and `--address "123 Main St, Phoenix, AZ 85004"` also work.
+Treasure Valley, 30 houses, starting from 2022, using at most 50 requests:
 
-The importer uses [RentCast](https://www.rentcast.io/api). It makes one call for the active listings, then one
-per house for recorded sales and tax assessments, so `--limit 10` uses at most 11 calls. It stops at that number.
-Check RentCast's current plans before running big imports.
+```bash
+npm run import -- --near 43.60,-116.45 --radius 22 --limit 30 --since 2022 --max-calls 50
+```
+
+`--zip 83702` and `--address "123 Main St, Boise, ID 83702"` also work.
+
+The importer uses [RentCast](https://www.rentcast.io/api): one request for active listings, then one per house for
+sales and tax assessments. `--limit` is how many houses to save. `--max-calls` is the most requests it may spend.
+
+### Starting price
+
+Normally the last recorded sale. Idaho, Texas and some other states keep sale prices private. `--since 2022` starts each house in that
+year from the first of these it finds: a 2022 sale, a 2022 list price, the 2022 assessed value. The house page says which was used.
 
 Running it again updates asking prices. It does not remove houses that have since sold; hide those in `/admin`
 after someone reports them.
 
-It skips a house, and says why, when there is no usable sale price. **About a dozen states, including Texas, don't
-make sale prices public**, so expect many skips there.
+It skips a house, and says why, when it can't find a starting price.
 
 > The importer was written from RentCast's published field names and tested with stand-in data. It has not yet
 > been run against the live service. Try `--limit 2` first.
@@ -72,7 +76,7 @@ sample houses ───────────────────┘
 | File | Job |
 |---|---|
 | `public/js/math.js` | All the math. The server and browser share this one file |
-| `server/catalog.js` | The improvements, their rough costs and their jokes. **Edit this one freely** |
+| `server/catalog.js` | The improvements, and their estimated costs. **Edit this one freely** |
 | `server/rentcast.js` | Fetches and cleans RentCast data |
 | `server/db.js` | Database tables and queries |
 | `server/app.js` | Web server, API, input checks, rate limits, admin |
@@ -83,11 +87,11 @@ sample houses ───────────────────┘
 
 ### The math
 
-- `Reality = purchase price × 1.04 ^ years since purchase`. The graph's shaded band uses 1.03 and 1.05.
+- `Reality = starting price × 1.04 ^ years since then`. The graph's shaded band uses 1.03 and 1.05.
 - `Gap = asking price − Reality`.
 - **"They want"** on each improvement is the gap split by likely cost. If gray paint is 30% of the likely cost, it
   gets 30% of the gap. Sellers don't publish this, so the page says it's our arithmetic.
-- **"Makes sense in 2041"** is the year 4% growth would catch up with the asking price.
+- **"Reaches the asking price in"** is the year 4% growth would catch up with the asking price.
 - A **quick flip** was relisted within 24 months for more than it cost.
 - Sales under $10,000 are ignored. They're usually family transfers recorded at $10.
 
@@ -97,6 +101,8 @@ The improvement costs are rough guesses, not quotes. Change them in `server/cata
 
 - No accounts. A visitor picks a name and comments.
 - Data services don't say what a flipper did, so visitors tag it. A tag counts once two different networks agree.
+- Photos can be added when posting a house, or from `/admin`. Each needs a credit. They are resized in the browser,
+  which also removes the location phones store. Houses without a photo get a drawing.
 - Posted houses wait in `/admin` until you publish them, with a source link so you can check the numbers.
 - Three reports hide a comment until an admin looks. Reported houses show up in `/admin`.
 - Comments with links, emails or phone numbers are refused, and posting is rate-limited.
@@ -105,11 +111,12 @@ The improvement costs are rough guesses, not quotes. Change them in `server/cata
 
 This is not legal advice. Have a lawyer look before real addresses go up.
 
-1. **Real people own these houses.** Joking about a price is much safer than calling a seller names or stating
-   something false. The site never stores owner or agent names, and its jokes target the price. Watch the comments.
-2. **Don't scrape Zillow.** Its terms are widely reported to forbid it. Nothing here touches Zillow.
-3. **Check that your RentCast plan allows public display.** We couldn't confirm this. Ask them in writing.
-4. **Listing photos are copyrighted.** That's why every house gets a drawing.
+1. **Owners.** Addresses and values are public, but false statements about a person can still get you sued. The site
+   never stores owner or agent names. Watch the comments.
+2. **Zillow and Redfin block automated visits**, and Zillow's terms are widely reported to forbid scraping. This project doesn't scrape them.
+3. **RentCast display rights.** We couldn't confirm that every plan allows public display. Ask them.
+4. **Photos.** A photo you took from the street is yours to post. Someone else's listing photo usually isn't, even on a site
+   that makes no money.
 5. **Use HTTPS**, set `SECURE_COOKIES=true`, and give `ADMIN_TOKEN` a long random value.
 
 ### Three ways to get real data

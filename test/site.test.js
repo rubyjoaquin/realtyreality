@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { once } from 'node:events';
-import { verdict, receipt, labelFor } from '../public/js/math.js';
+import { verdict, receipt } from '../public/js/math.js';
 import { client, toHouse } from '../server/rentcast.js';
 import { openDb, saveHouse, listHouses } from '../server/db.js';
 import { createApp } from '../server/app.js';
@@ -17,11 +17,6 @@ test('reality is 4% a year, compounded', () => {
   assert.equal(v.monthsHeld, 12);
   assert.equal(v.quickFlip, true);
   assert.equal(v.catchUpYear, 2037); // doubling at 4% takes 17.7 years
-});
-
-test('a fair price is called fair', () => {
-  assert.equal(labelFor(-3), 'Actually reasonable');
-  assert.equal(labelFor(4), 'Basically reality');
 });
 
 test('receipt splits the whole gap and nothing more', () => {
@@ -50,6 +45,16 @@ test('RentCast data: explains why a house is skipped', () => {
   assert.match(toHouse(listing, {}).skip, /no recorded sale/);
   assert.match(toHouse(listing, null).skip, /no public record/);
   assert.match(toHouse(listing, { lastSaleDate: '2026-07-01', lastSalePrice: 380000 }).skip, /already sold/);
+});
+
+test('RentCast data: --since falls back to a list price, then the assessed value', () => {
+  const idaho = { taxAssessments: { 2022: { year: 2022, value: 410000 } } };
+  const taxed = toHouse(listing, idaho, { since: '2022' }).house;
+  assert.deepEqual([taxed.basis, taxed.purchasePrice, taxed.purchaseDate], ['assessed', 410000, '2022-01-01']);
+  const again = { ...listing, history: { '2022-05-01': { event: 'Sale Listing', listedDate: '2022-05-01T00:00:00Z', price: 450000 } } };
+  const listed = toHouse(again, idaho, { since: '2022' }).house;
+  assert.deepEqual([listed.basis, listed.purchasePrice], ['list', 450000]);
+  assert.match(toHouse(listing, {}, { since: '2022' }).skip, /no 2022/);
 });
 
 test('RentCast client sends the key as a header and stops at its call limit', async () => {
@@ -105,7 +110,7 @@ test('the site', async (t) => {
   });
 
   await t.test('three reports hide a comment, and an admin can bring it back', async () => {
-    const id = (await call('/api/houses/3')).data.thread[0].id;
+    const id = (await call('/api/houses/3/comments', { name: 'Ann', body: 'Too much.' }, { ip: '4.4.4.9' })).data.thread[0].id;
     for (const ip of ['4.4.4.1', '4.4.4.1', '4.4.4.2']) await call(`/api/comments/${id}/report`, {}, { ip });
     assert.equal((await call('/api/houses/3')).data.thread.length, 1);
     await call(`/api/comments/${id}/report`, {}, { ip: '4.4.4.3' });
@@ -116,15 +121,19 @@ test('the site', async (t) => {
 
   await t.test('posted houses wait for an admin', async () => {
     const h = { address: '5 New Street', city: 'Mesa', state: 'az', zip: '85201', purchasePrice: '200000', purchaseDate: '2024-01-01',
-      askPrice: '350000', listedDate: '2024-09-01', link: 'https://example.com/x', improvements: ['quartz', 'nonsense'] };
+      askPrice: '350000', listedDate: '2024-09-01', link: 'https://example.com/x', improvements: ['quartz', 'nonsense'],
+      photo: `data:image/jpeg;base64,${Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(200)]).toString('base64')}`, credit: 'Me' };
+    assert.equal((await call('/api/houses', { ...h, photo: `data:image/jpeg;base64,${btoa('<script>'.repeat(40))}` })).status, 400);
     assert.equal((await call('/api/houses', { ...h, link: 'javascript:alert(1)' })).status, 400);
     assert.equal((await call('/api/houses', { ...h, listedDate: '2023-01-01' })).status, 400);
     assert.equal((await call('/api/houses', h)).status, 200);
     assert.equal((await call('/api/houses')).data.length, 9);
     const { houses } = (await call('/api/admin/queue', null, admin)).data;
     assert.equal((await call(`/api/houses/${houses[0].id}`)).status, 404);
+    assert.equal((await call(`/api/houses/${houses[0].id}/photo`)).status, 404);
     await call(`/api/admin/houses/${houses[0].id}`, { action: 'keep' }, admin);
     assert.equal((await call('/api/houses')).data.length, 10);
+    assert.equal((await fetch(`${base}/api/houses/${houses[0].id}/photo`)).headers.get('content-type'), 'image/jpeg');
     assert.ok(!JSON.stringify((await call(`/api/houses/${houses[0].id}`)).data).includes('example.com'));
   });
 

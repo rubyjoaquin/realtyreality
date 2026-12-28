@@ -26,6 +26,7 @@ export function openDb(path) {
       purchase_price INTEGER NOT NULL, purchase_date TEXT NOT NULL,
       ask_price INTEGER NOT NULL, listed_date TEXT NOT NULL,
       link TEXT,
+      basis TEXT NOT NULL DEFAULT 'sale' CHECK (basis IN ('sale','list','assessed')),
       updated_at TEXT NOT NULL
     );
     -- kind: 'sale' = recorded sale, 'ask' = asking price, 'assessed' = tax-assessed value
@@ -34,6 +35,10 @@ export function openDb(path) {
       kind TEXT NOT NULL CHECK (kind IN ('sale','ask','assessed')),
       date TEXT NOT NULL, price INTEGER NOT NULL,
       PRIMARY KEY (house_id, kind, date)
+    );
+    CREATE TABLE IF NOT EXISTS photos (
+      house_id INTEGER PRIMARY KEY REFERENCES houses(id) ON DELETE CASCADE,
+      type TEXT NOT NULL, bytes BLOB NOT NULL, credit TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS spots (
       house_id INTEGER NOT NULL REFERENCES houses(id) ON DELETE CASCADE,
@@ -57,6 +62,9 @@ export function openDb(path) {
       PRIMARY KEY (kind, target_id, who)
     );
   `);
+  if (!db.prepare('PRAGMA table_info(houses)').all().some((c) => c.name === 'basis')) {
+    db.exec("ALTER TABLE houses ADD COLUMN basis TEXT NOT NULL DEFAULT 'sale'");
+  }
   db.prepare("INSERT OR IGNORE INTO meta VALUES ('salt', ?)").run(randomBytes(32).toString('hex'));
   return db;
 }
@@ -74,34 +82,39 @@ export function saveHouse(db, h) {
   return transaction(db, () => {
     const { id } = db.prepare(`
       INSERT INTO houses (source, source_id, status, address, city, state, zip, lat, lng, beds, baths,
-        sqft, year_built, mls, purchase_price, purchase_date, ask_price, listed_date, link, updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        sqft, year_built, mls, purchase_price, purchase_date, ask_price, listed_date, link, basis, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(source_id) DO UPDATE SET purchase_price = excluded.purchase_price,
         purchase_date = excluded.purchase_date, ask_price = excluded.ask_price,
-        listed_date = excluded.listed_date, updated_at = excluded.updated_at
+        listed_date = excluded.listed_date, basis = excluded.basis, updated_at = excluded.updated_at
       RETURNING id`).get(
       h.source, h.sourceId ?? null, h.status ?? 'visible', h.address, h.city, h.state, h.zip,
       h.lat ?? null, h.lng ?? null, h.beds ?? null, h.baths ?? null, h.sqft ?? null, h.yearBuilt ?? null,
-      h.mls ?? null, h.purchasePrice, h.purchaseDate, h.askPrice, h.listedDate, h.link ?? null,
+      h.mls ?? null, h.purchasePrice, h.purchaseDate, h.askPrice, h.listedDate, h.link ?? null, h.basis ?? 'sale',
       new Date().toISOString());
     const add = db.prepare('INSERT OR REPLACE INTO prices VALUES (?,?,?,?)');
     for (const p of h.prices ?? []) add.run(id, p.kind, p.date, p.price);
     const spot = db.prepare('INSERT OR IGNORE INTO spots VALUES (?,?,?)');
     for (const key of h.improvements ?? []) if (BY_KEY.has(key)) spot.run(id, key, 'poster');
+    if (h.photo) savePhoto(db, id, h.photo);
     return id;
   });
 }
+
+export const savePhoto = (db, id, { type, bytes, credit }) =>
+  db.prepare('INSERT OR REPLACE INTO photos VALUES (?,?,?,?)').run(id, type, bytes, credit);
 
 const shape = (r) => ({
   id: r.id, source: r.source, address: r.address, city: r.city, state: r.state, zip: r.zip,
   lat: r.lat, lng: r.lng, beds: r.beds, baths: r.baths, sqft: r.sqft, yearBuilt: r.year_built,
   mls: r.mls, purchasePrice: r.purchase_price, purchaseDate: r.purchase_date,
   askPrice: r.ask_price, listedDate: r.listed_date, updatedAt: r.updated_at,
-  comments: r.comment_count,
+  basis: r.basis, comments: r.comment_count, photoCredit: r.photo_credit,
 });
 
 const SELECT = `SELECT h.*, (SELECT COUNT(*) FROM comments c
-  WHERE c.house_id = h.id AND c.status != 'hidden') AS comment_count FROM houses h`;
+  WHERE c.house_id = h.id AND c.status != 'hidden') AS comment_count,
+  (SELECT credit FROM photos p WHERE p.house_id = h.id) AS photo_credit FROM houses h`;
 
 export const listHouses = (db) =>
   db.prepare(`${SELECT} WHERE h.status = 'visible' ORDER BY h.listed_date DESC LIMIT 500`).all()

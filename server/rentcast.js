@@ -13,7 +13,12 @@ export function client(key, { fetchFn = fetch, maxCalls = 20 } = {}) {
       signal: AbortSignal.timeout(20_000),
     });
     if (res.status === 404) return []; // RentCast's "no results"
-    if (res.status === 401 || res.status === 403) throw new Error('RentCast refused the API key. Check RENTCAST_API_KEY in .env.');
+    if (res.status === 401 || res.status === 403) {
+      const { error } = await res.json().catch(() => ({}));
+      throw new Error(error === 'billing/subscription-inactive'
+        ? 'The RentCast key works, but the account has no active plan. Choose one at https://app.rentcast.io/app/api.'
+        : 'RentCast refused the API key. Check RENTCAST_API_KEY in .env.');
+    }
     if (res.status === 429) throw new Error('RentCast says the request limit is used up. Try again later.');
     if (!res.ok) throw new Error(`RentCast answered with an error (${res.status}).`);
     const body = await res.json();
@@ -30,9 +35,11 @@ const day = (d) => (d ? String(d).slice(0, 10) : null);
 
 /**
  * Turn one listing + one property record into a house, or say why we can't.
+ * `since` (a year) starts every house there: from that year's sale if public, else its list price,
+ * else its assessed value. That's how houses in private-sale states like Idaho get a starting price.
  * Owner names and agent contacts are in RentCast's data. They are deliberately never copied.
  */
-export function toHouse(listing, record) {
+export function toHouse(listing, record, { since } = {}) {
   const askPrice = listing?.price;
   const listedDate = day(listing?.listedDate);
   if (!askPrice || !listedDate) return { skip: 'no asking price or listing date' };
@@ -47,13 +54,25 @@ export function toHouse(listing, record) {
   }
   const past = [...sales].filter(([d]) => d < listedDate).sort(([a], [b]) => a.localeCompare(b));
   if ([...sales.keys()].some((d) => d >= listedDate)) return { skip: 'already sold since it was listed' };
-  if (!past.length) return { skip: 'no recorded sale price (some states, like Texas, keep these private)' };
+  let basis = 'sale';
+  let start = past.at(-1);
+  if (since) {
+    const inYear = (d) => d.startsWith(String(since));
+    const listed = Object.entries(listing.history ?? {}).map(([k, e]) => [day(e?.listedDate ?? k), e?.price])
+      .filter(([d, p]) => p && inYear(d) && d < listedDate).sort(([a], [b]) => a.localeCompare(b))[0];
+    const tax = record.taxAssessments?.[since]?.value;
+    start = past.filter(([d]) => inYear(d)).at(-1);
+    if (!start && listed) { start = listed; basis = 'list'; }
+    if (!start && tax) { start = [`${since}-01-01`, tax]; basis = 'assessed'; }
+    if (!start) return { skip: `no ${since} sale, list price or assessed value` };
+  }
+  if (!start) return { skip: 'no recorded sale price (some states, like Texas, keep these private)' };
 
-  const [purchaseDate, purchasePrice] = past.at(-1);
+  const [purchaseDate, purchasePrice] = start;
   const asks = new Map();
   for (const [key, e] of Object.entries(listing.history ?? {})) {
     const d = day(e?.listedDate ?? key);
-    if (e?.price && d > purchaseDate) asks.set(d, e.price);
+    if (e?.price && d >= purchaseDate) asks.set(d, e.price);
   }
   asks.set(listedDate, asks.get(listedDate) ?? askPrice);
 
@@ -66,7 +85,7 @@ export function toHouse(listing, record) {
       beds: listing.bedrooms ?? record.bedrooms, baths: listing.bathrooms ?? record.bathrooms,
       sqft: listing.squareFootage ?? record.squareFootage, yearBuilt: listing.yearBuilt ?? record.yearBuilt,
       mls: listing.mlsName ?? null,
-      purchasePrice, purchaseDate, askPrice, listedDate,
+      basis, purchasePrice, purchaseDate, askPrice, listedDate,
       prices: [
         ...past.map(([date, price]) => ({ kind: 'sale', date, price })),
         ...[...asks].map(([date, price]) => ({ kind: 'ask', date, price })),

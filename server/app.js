@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createHmac, createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { join, normalize, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listHouses, getHouse, saveHouse, salt, REPORTS_TO_HIDE } from './db.js';
+import { listHouses, getHouse, saveHouse, savePhoto, salt, REPORTS_TO_HIDE } from './db.js';
 import { CATALOG, BY_KEY } from './catalog.js';
 
 const PUBLIC = fileURLToPath(new URL('../public', import.meta.url));
@@ -30,7 +30,7 @@ export function createApp(db, { adminToken = '', trustProxy = false, secureCooki
     const k = `${what}:${req.ipHash}`;
     let h = hits.get(k);
     if (!h || h.until < Date.now()) hits.set(k, h = { n: 0, until: Date.now() + minutes * 6e4 });
-    if (++h.n > max) throw new Oops(429, 'That\'s a lot at once. Wait a few minutes and try again.');
+    if (++h.n > max) throw new Oops(429, 'Too many tries. Wait a few minutes and try again.');
   }
 
   function visible(kind, id) {
@@ -50,6 +50,12 @@ export function createApp(db, { adminToken = '', trustProxy = false, secureCooki
   // --- routes ----------------------------------------------------------------------
   const routes = [
     ['GET', /^\/api\/houses$/, () => listHouses(db)],
+    ['GET', /^\/api\/houses\/(\d+)\/photo$/, (req, [id]) => {
+      visible('house', id);
+      const p = db.prepare('SELECT type, bytes FROM photos WHERE house_id = ?').get(id);
+      if (!p) throw new Oops(404, 'No photo for that house.');
+      return new Picture(p);
+    }],
     ['GET', /^\/api\/catalog$/, () => CATALOG],
     ['GET', /^\/api\/houses\/(\d+)$/, (req, [id]) => {
       const house = getHouse(db, id, req.visitor, req.ipHash);
@@ -107,13 +113,24 @@ export function createApp(db, { adminToken = '', trustProxy = false, secureCooki
     ['GET', /^\/api\/admin\/queue$/, (req) => {
       requireAdmin(req);
       const reports = (kind, t) => `(SELECT COUNT(*) FROM reports r WHERE r.kind = '${kind}' AND r.target_id = ${t}.id)`;
+      const photo = db.prepare('SELECT type, bytes, credit FROM photos WHERE house_id = ?');
       return {
         houses: db.prepare(`SELECT id, address, city, state, zip, purchase_price AS purchasePrice, purchase_date AS purchaseDate,
           ask_price AS askPrice, listed_date AS listedDate, link, status, ${reports('house', 'h')} AS reports
-          FROM houses h WHERE status = 'pending' OR (status = 'visible' AND reports > 0) ORDER BY reports DESC, id`).all(),
+          FROM houses h WHERE status = 'pending' OR (status = 'visible' AND reports > 0) ORDER BY reports DESC, id`).all()
+          .map((h) => { const p = photo.get(h.id); return p ? { ...h, photoCredit: p.credit, photo: `data:${p.type};base64,${Buffer.from(p.bytes).toString('base64')}` } : h; }),
         comments: db.prepare(`SELECT id, house_id AS houseId, name, body, status, ${reports('comment', 'c')} AS reports
           FROM comments c WHERE reports > 0 ORDER BY reports DESC, id`).all(),
       };
+    }],
+
+    ['POST', /^\/api\/admin\/houses\/(\d+)\/photo$/, (req, [id], b) => {
+      requireAdmin(req);
+      if (!db.prepare('SELECT id FROM houses WHERE id = ?').get(id)) throw new Oops(404, 'No house with that number.');
+      const photo = checkPhoto(b);
+      if (!photo) throw new Oops(400, 'Choose a photo.');
+      savePhoto(db, id, photo);
+      return { ok: true };
     }],
 
     ['POST', /^\/api\/admin\/(house|comment)s\/(\d+)$/, (req, [kind, id], b) => {
@@ -139,8 +156,13 @@ export function createApp(db, { adminToken = '', trustProxy = false, secureCooki
 
       const route = routes.find(([m, re]) => m === req.method && re.test(pathname));
       if (!route) throw new Oops(404, 'Nothing at that address.');
-      const body = req.method === 'POST' ? await readJson(req) : null;
-      send(res, 200, route[2](req, pathname.match(route[1]).slice(1), body));
+      const body = req.method === 'POST' ? await readJson(req, /houses$|\/photo$/.test(pathname) ? 3_000_000 : 16_384) : null;
+      const out = route[2](req, pathname.match(route[1]).slice(1), body);
+      if (out instanceof Picture) {
+        res.writeHead(200, { 'Content-Type': out.type, 'Cache-Control': 'public, max-age=300' });
+        return res.end(out.bytes);
+      }
+      send(res, 200, out);
     } catch (e) {
       if (!(e instanceof Oops)) console.error(e);
       if (res.headersSent) return res.destroy();
@@ -163,13 +185,13 @@ function send(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
-async function readJson(req) {
+async function readJson(req, max) {
   // Browsers can't send this content type across sites without asking first, which blocks forged posts.
   if (!(req.headers['content-type'] ?? '').startsWith('application/json')) throw new Oops(415, 'Send JSON.');
   const parts = [];
   let size = 0;
   for await (const part of req) {
-    if ((size += part.length) > 16_384) throw new Oops(413, 'That\'s too long.');
+    if ((size += part.length) > max) throw new Oops(413, 'That\'s too long.');
     parts.push(part);
   }
   let b;
@@ -201,12 +223,23 @@ function text(v, label, min, max) {
   return s;
 }
 
-// Roast the price, not the person: contact details and links never go up.
+// Contact details and links never go up.
 function checkSpeech(s) {
   if (/https?:|www\.|\b[a-z0-9-]+\.(com|net|org|io|co|info|biz|ru|xyz)\b/i.test(s)) throw new Oops(400, 'Links aren\'t allowed in comments.');
   if (/\S+@\S+\.\S+/.test(s) || /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b|\b\d{10}\b/.test(s)) {
-    throw new Oops(400, 'Leave out phone numbers and emails. Roast the price, not the person.');
+    throw new Oops(400, 'Leave out phone numbers and emails. Keep it about the house and the price.');
   }
+}
+
+class Picture { constructor({ type, bytes }) { this.type = type; this.bytes = bytes; } }
+
+/** The browser shrinks photos and re-saves them as JPEG, which also drops location data. */
+function checkPhoto(b) {
+  if (!b.photo) return null;
+  if (typeof b.photo !== 'string' || !b.photo.startsWith('data:image/jpeg;base64,')) throw new Oops(400, 'That photo didn\'t come through. Try another file.');
+  const bytes = Buffer.from(b.photo.slice(23), 'base64');
+  if (bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new Oops(400, 'That file isn\'t a photo we can read.');
+  return { type: 'image/jpeg', bytes, credit: text(b.credit, 'Photo credit', 2, 80) };
 }
 
 export function checkHouse(b) {
@@ -245,11 +278,14 @@ export function checkHouse(b) {
   if (link.protocol !== 'https:') throw new Oops(400, 'The source link has to start with https://.');
   h.link = link.href;
 
+  h.basis = b.basis ?? 'sale';
+  if (!['sale', 'list', 'assessed'].includes(h.basis)) throw new Oops(400, 'Pick where the starting price comes from.');
+  h.photo = checkPhoto(b);
   const assessed = number(b.assessed, 'Tax-assessed value', 1000, 500_000_000, true);
   const keys = Array.isArray(b.improvements) ? b.improvements : [];
   h.improvements = CATALOG.map((c) => c.key).filter((k) => keys.includes(k));
   h.prices = [
-    { kind: 'sale', date: h.purchaseDate, price: h.purchasePrice },
+    { kind: { sale: 'sale', list: 'ask', assessed: 'assessed' }[h.basis], date: h.purchaseDate, price: h.purchasePrice },
     { kind: 'ask', date: h.listedDate, price: h.askPrice },
     ...(assessed ? [{ kind: 'assessed', date: `${today.slice(0, 4)}-01-01`, price: Math.round(assessed) }] : []),
   ];

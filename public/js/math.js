@@ -1,5 +1,6 @@
-// The whole argument of the site, in one file. Imported by both the server and the browser
-// so the two can never disagree.
+// All the math. Imported by both the server and the browser.
+// A house's starting number (purchasePrice, purchaseDate) is usually its last sale. Where sales are
+// private, as in Idaho, `basis` says it is a past list price ('list') or assessed value ('assessed').
 
 export const RATE = 0.04;       // "Reality"
 export const RATE_LOW = 0.03;   // the ordinary range
@@ -19,7 +20,7 @@ export const grow = (price, years, rate = RATE) => price * (1 + rate) ** years;
  * @param {string|Date} today
  */
 export function verdict(house, today = new Date()) {
-  const { purchasePrice, purchaseDate, askPrice, listedDate } = house;
+  const { purchasePrice, purchaseDate, askPrice, listedDate, basis = 'sale' } = house;
   const years = yearsBetween(purchaseDate, today);
   const reality = grow(purchasePrice, years);
   const gap = askPrice - reality;
@@ -35,18 +36,8 @@ export function verdict(house, today = new Date()) {
     years, reality, gap, overPct, catchUpYear, monthsHeld,
     low: grow(purchasePrice, years, RATE_LOW),
     high: grow(purchasePrice, years, RATE_HIGH),
-    quickFlip: monthsHeld < QUICK_FLIP_MONTHS && askPrice > purchasePrice,
-    label: labelFor(overPct),
+    quickFlip: basis === 'sale' && monthsHeld < QUICK_FLIP_MONTHS && askPrice > purchasePrice,
   };
-}
-
-export function labelFor(overPct) {
-  if (overPct <= 0) return 'Actually reasonable';
-  if (overPct <= 5) return 'Basically reality';
-  if (overPct <= 15) return 'Optimistic';
-  if (overPct <= 35) return 'Dreaming';
-  if (overPct <= 75) return 'Delusional';
-  return 'Another planet';
 }
 
 /**

@@ -32,7 +32,16 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   go(a.getAttribute('href'));
 });
-go();
+
+// Where the starting number came from. Sale prices are private in some states, Idaho included.
+const BASIS = {
+  sale: { did: 'Bought for', card: 'Bought' },
+  list: { did: 'Listed at', card: 'Listed' },
+  assessed: { did: 'County assessed at', card: 'Assessed' },
+};
+const picture = (house, opts = {}) => (house.photoCredit
+  ? h('img', { class: 'art photo', src: `/api/houses/${house.id}/photo`, alt: `Photo of ${house.address}`, loading: 'lazy' })
+  : houseArt(house.id, { flipped: house.verdict.overPct > 5, ...opts }));
 
 const overText = (v) => (v.overPct > 0 ? `${Math.round(v.overPct)}% over reality` : `${Math.abs(Math.round(v.overPct))}% under reality`);
 
@@ -52,12 +61,12 @@ function card(house) {
   const bar = (cls, name, n) => h('div', { class: `duel ${cls}` }, h('span', {}, name), h('b', {}, money(n)),
     h('i', { vars: { '--w': `${(n / max) * 100}%` } }));
   return h('a', { class: 'card', href: `/house/${house.id}`, 'data-link': true, 'data-id': house.id },
-    houseArt(house.id, { flipped: v.overPct > 5 }),
+    picture(house),
     h('div', { class: 'card-body' },
       h('h3', {}, house.address),
       h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}`, house.source === 'sample' ? h('span', { class: 'sample' }, 'Made-up sample') : null),
       bar('realty', 'Realty', house.askPrice), bar('reality', 'Reality', v.reality),
-      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `Owned for ${held(v.monthsHeld)}. ${plural(house.comments, 'comment')}.`)));
+      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${BASIS[house.basis].card} ${monthYear(house.purchaseDate)} at ${money(house.purchasePrice)}. ${plural(house.comments, 'comment')}.`)));
 }
 
 async function home() {
@@ -74,7 +83,7 @@ async function home() {
       && `${x.address} ${x.city} ${x.state} ${x.zip}`.toLowerCase().includes(q)).sort(sorts[filters.sort][1]);
     count.textContent = plural(shown.length, 'house');
     list.replaceChildren(...(shown.length ? shown.map(card)
-      : [h('p', { class: 'empty' }, all.length ? 'No houses match. Try a different search, or turn off "Quick flips only".' : 'No houses yet. Post the first one.')]));
+      : [h('p', { class: 'empty' }, all.length ? 'No houses match.' : 'No houses yet.')]));
     drawPins(shown);
   };
 
@@ -104,8 +113,7 @@ async function home() {
 
   split.append(
     h('section', { class: 'list' },
-      h('div', { class: 'pitch' },
-        h('h1', {}, h('span', { class: 'realty' }, 'Realty'), ' is what they\'re asking. ', h('span', { class: 'reality' }, 'Reality'), ' is what they paid, plus 4% a year.')),
+      h('h1', { class: 'sr' }, 'Houses'),
       h('div', { class: 'tools' },
         h('input', { type: 'search', placeholder: 'Street, city or ZIP', 'aria-label': 'Search by street, city or ZIP', value: filters.q, oninput: (e) => { filters.q = e.target.value; render(); } }),
         h('select', { 'aria-label': 'Sort by', onchange: (e) => { filters.sort = e.target.value; render(); } },
@@ -149,17 +157,14 @@ async function housePage(id) {
       counted.length ? [
         h('div', { class: 'chips' }, r.items.map((i) => h('article', { class: 'chip' },
           h('div', { class: 'paint', vars: { '--chip': i.chip, '--ink': i.ink } }, h('h3', {}, i.name)),
-          h('p', {}, i.roast),
           h('dl', {}, h('div', {}, h('dt', {}, 'Likely cost'), h('dd', {}, money(i.cost))),
             v.gap > 0 ? h('div', { class: 'up' }, h('dt', {}, 'They want'), h('dd', {}, money(i.pricedAt))) : null)))),
-        v.gap <= 0 ? h('p', { class: 'punch' }, 'All that, and the price is still at or below reality. Respect.')
-          : r.unexplained > 0 ? h('p', { class: 'punch' }, `The work likely cost about ${money(r.cost)}. The price is ${money(v.gap)} over reality. That leaves `, h('b', {}, money(r.unexplained)), ' for vibes.')
-            : h('p', { class: 'punch' }, `The work likely cost about ${money(r.cost)}, which covers the whole ${money(v.gap)} gap. Fair is fair.`),
-        h('p', { class: 'dim' }, 'Costs are ballpark guesses. "They want" splits the gap over reality across the work by cost. The seller hasn\'t itemized any of this.'),
-      ] : h('p', {}, 'Nobody has tagged any work on this house yet. Seen the listing? Tag what you spotted.'),
-      waiting.length ? h('p', { class: 'dim' }, `Waiting for a second person to spot: ${waiting.map((i) => i.name.toLowerCase()).join(', ')}.`) : null,
-      h('details', { class: 'spot', open: wasOpen || !counted.length }, h('summary', {}, 'Tag work you spotted'),
-        h('p', { class: 'dim' }, 'It counts once two people have tagged it.'),
+        h('p', { class: 'punch' }, `Likely cost of the work: ${money(r.cost)}. Asking price ${v.gap > 0 ? 'over' : 'under'} reality: ${money(Math.abs(v.gap))}.`),
+        h('p', { class: 'dim' }, 'Costs are estimates. "They want" is the amount over reality, split across the work by cost.'),
+      ] : h('p', {}, 'No work tagged yet.'),
+      waiting.length ? h('p', { class: 'dim' }, `Needs a second person to confirm: ${waiting.map((i) => i.name.toLowerCase()).join(', ')}.`) : null,
+      h('details', { class: 'spot', open: wasOpen || !counted.length }, h('summary', {}, 'Tag work'),
+        h('p', { class: 'dim' }, 'Tags count once two people agree.'),
         h('div', { class: 'tags' }, catalog.map((c) => h('button', { type: 'button', 'aria-pressed': String(mine.has(c.key)), onclick: async () => {
           try { update(await api(`/houses/${id}/spots`, { key: c.key })); } catch (e) { err.textContent = e.message; }
         } }, c.name))), err));
@@ -172,7 +177,7 @@ async function housePage(id) {
       } }, `Same (${c.likes})`);
       return h('article', { class: 'comment' }, h('p', { class: 'by' }, h('b', {}, c.name), ` ${ago(c.createdAt)}`), h('p', {}, c.body),
         h('div', { class: 'acts' }, like, reportButton('comments', c.id)));
-    }) : [h('p', { class: 'dim' }, 'No comments yet. Say what everyone\'s thinking.')]));
+    }) : [h('p', { class: 'dim' }, 'No comments yet.')]));
   }
 
   const err = h('p', { class: 'err', role: 'alert' });
@@ -191,45 +196,46 @@ async function housePage(id) {
   } },
   h('label', {}, 'Name', h('input', { name: 'name', required: true, maxlength: 40, autocomplete: 'nickname', value: remembered() })),
   h('label', {}, 'Comment', h('textarea', { name: 'body', required: true, maxlength: 600, rows: 3 })),
-  h('p', { class: 'dim' }, 'Roast the price, not the person. No names, phone numbers or links.'), err, h('button', { class: 'btn' }, 'Post comment'));
+  h('p', { class: 'dim' }, 'No owner names, phone numbers or links.'), err, h('button', { class: 'btn' }, 'Post comment'));
 
   drawWork(); drawThread();
   const sales = house.prices.filter((p) => p.kind === 'sale');
   const tax = house.prices.filter((p) => p.kind === 'assessed').at(-1);
-  const priceWord = house.askPrice >= house.purchasePrice ? 'up' : 'down';
+  const change = house.askPrice - house.purchasePrice;
 
   return { title: house.address, cls: 'page', nodes: [
-    house.source === 'sample' ? h('p', { class: 'notice' }, 'This house, its numbers and its comments are made up, to show how the site works.') : null,
+    house.source === 'sample' ? h('p', { class: 'notice' }, 'Sample house. The address and numbers are made up.') : null,
     h('div', { class: 'head' }, h('div', {}, h('h1', {}, house.address), h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}${facts ? `. ${facts}` : ''}`))),
     h('div', { class: 'hero' },
-      h('figure', {}, houseArt(house.id, { slider: true, flipped: v.overPct > 5 }), h('figcaption', { class: 'dim' }, 'Artist\'s impression, not a photo of this house.')),
+      h('figure', {}, picture(house, { slider: true }), h('figcaption', { class: 'dim' }, house.photoCredit ? `Photo: ${house.photoCredit}` : 'Drawing, not a photo of this house.')),
       h('div', { class: 'verdict' },
-        h('div', { class: 'side realty' }, h('span', {}, 'Realty'), h('strong', {}, money(house.askPrice)), h('small', {}, 'What they\'re asking')),
-        h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, 'What they paid, plus 4% a year')),
-        h('p', { class: 'stamp' }, h('b', {}, v.label), overText(v)))),
-    h('section', {}, h('h2', {}, 'What they paid'),
-      h('p', { class: 'punch' }, 'Bought for ', h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}. Back on the market ${held(v.monthsHeld)} later, ${priceWord} ${money(Math.abs(house.askPrice - house.purchasePrice))}.`),
+        h('div', { class: 'side realty' }, h('span', {}, 'Realty'), h('strong', {}, money(house.askPrice)), h('small', {}, 'Asking price')),
+        h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, `${money(house.purchasePrice)} in ${monthYear(house.purchaseDate)}, plus 4% a year`)),
+        h('p', { class: 'stamp' }, h('b', {}, overText(v))))),
+    h('section', {}, h('h2', {}, house.basis === 'sale' ? 'What they paid' : 'Starting price'),
+      h('p', { class: 'punch' }, `${BASIS[house.basis].did} `, h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}. Listed ${held(v.monthsHeld)} later, ${change < 0 ? 'down' : 'up'} ${money(Math.abs(change))}.`),
+      house.basis === 'sale' ? null : h('p', { class: 'dim' }, 'The sale price isn\'t public for this house.'),
       h('div', { class: 'facts' },
-        h('dl', {}, h('dt', {}, 'Sales on record'), ...sales.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`))),
-        tax ? h('dl', {}, h('dt', {}, 'Tax-assessed value'), h('dd', {}, `${money(tax.price)} in ${tax.date.slice(0, 4)}`), h('dd', { class: 'dim' }, 'Usually set below market price')) : null,
+        sales.length && h('dl', {}, h('dt', {}, 'Sales on record'), ...sales.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`))),
+        tax ? h('dl', {}, h('dt', {}, 'Tax-assessed value'), h('dd', {}, `${money(tax.price)} in ${tax.date.slice(0, 4)}`), null) : null,
         h('dl', {}, h('dt', {}, 'Listed'), h('dd', {}, monthYear(house.listedDate)), house.mls ? h('dd', { class: 'dim' }, `via ${house.mls}`) : null))),
     work,
-    h('section', {}, h('h2', {}, 'The price vs. ordinary growth'), priceChart(house)),
-    h('section', { class: 'should' }, h('h2', {}, 'What it should cost'),
+    h('section', {}, h('h2', {}, 'Price history'), priceChart(house)),
+    h('section', { class: 'should' }, h('h2', {}, 'At 4% a year'),
       h('p', { class: 'answer' }, money(v.reality)),
-      h('p', {}, `That's 4% a year since ${monthYear(house.purchaseDate)}. At 3% it's ${money(v.low)}. At 5% it's ${money(v.high)}.`),
-      v.catchUpYear > new Date().getUTCFullYear() ? h('p', { class: 'punch' }, 'At 4% a year, this asking price makes sense in ', h('b', {}, String(v.catchUpYear)), '.') : null),
-    h('section', {}, h('h2', {}, 'The neighbors have thoughts'), form, thread),
-    h('p', { class: 'dim foot' }, `Numbers last updated ${monthYear(house.updatedAt)}. Something wrong, or is this your house? `, reportButton('houses', house.id)),
+      h('p', {}, `At 3%: ${money(v.low)}. At 5%: ${money(v.high)}.`),
+      v.catchUpYear > new Date().getUTCFullYear() ? h('p', { class: 'punch' }, 'Reaches the asking price in ', h('b', {}, String(v.catchUpYear)), '.') : null),
+    h('section', {}, h('h2', {}, 'Comments'), form, thread),
+    h('p', { class: 'dim foot' }, `Numbers last updated ${monthYear(house.updatedAt)}. `, reportButton('houses', house.id, 'Report a problem')),
   ].filter(Boolean) };
 }
 
 function remembered() { try { return localStorage.getItem('name') ?? ''; } catch { return ''; } }
 
-function reportButton(kind, id) {
+function reportButton(kind, id, label = 'Report') {
   const b = h('button', { type: 'button', class: 'link', onclick: async () => {
     try { await api(`/${kind}/${id}/report`, {}); b.textContent = 'Reported'; b.disabled = true; } catch (e) { b.textContent = e.message; }
-  } }, 'Report');
+  } }, label);
   return b;
 }
 
@@ -253,14 +259,15 @@ async function postPage() {
     const f = new FormData(form);
     btn.disabled = true; err.textContent = '';
     try {
-      await api('/houses', { ...Object.fromEntries(f), improvements: f.getAll('improvements') });
-      form.replaceWith(h('div', { class: 'done' }, h('h2', {}, 'Got it'), h('p', {}, 'We check the numbers before a house goes up. Come back soon to see it.'), h('a', { href: '/', 'data-link': true, class: 'btn' }, 'Back to the houses')));
+      await api('/houses', { ...Object.fromEntries(f), improvements: f.getAll('improvements'), photo: await shrink(f.get('photo')) });
+      form.replaceWith(h('div', { class: 'done' }, h('h2', {}, 'Sent'), h('p', {}, 'It goes up once the numbers are checked.'), h('a', { href: '/', 'data-link': true, class: 'btn' }, 'Back to the houses')));
     } catch (e2) { err.textContent = e2.message; btn.disabled = false; }
   } },
   h('fieldset', {}, h('legend', {}, 'Where it is'), h('div', { class: 'grid' },
     field('address', 'Street address', { class: 'wide', maxlength: 100 }), field('city', 'City', { maxlength: 60 }), field('state', 'State', { maxlength: 2, placeholder: 'AZ' }), field('zip', 'ZIP code', { maxlength: 10, inputmode: 'numeric' }))),
   h('fieldset', {}, h('legend', {}, 'The money'), h('div', { class: 'grid' },
-    field('purchasePrice', 'They paid ($)', num(10000)), field('purchaseDate', 'Bought on', { type: 'date' }),
+    h('label', { }, 'Starting price is a', h('select', { name: 'basis' }, [['sale', 'Sale price'], ['list', 'Past list price'], ['assessed', 'Tax-assessed value']].map(([v, t]) => h('option', { value: v }, t)))), h('span'),
+    field('purchasePrice', 'Starting price ($)', num(10000)), field('purchaseDate', 'Starting date', { type: 'date' }),
     field('askPrice', 'They\'re asking ($)', num(10000)), field('listedDate', 'Listed on', { type: 'date' }),
     field('assessed', 'Tax-assessed value ($, optional)', { ...num(1000), required: false }),
     field('link', 'Link to the listing or county record', { type: 'url', placeholder: 'https://' }))),
@@ -269,20 +276,35 @@ async function postPage() {
     field('sqft', 'Square feet', { ...num(100), required: false }), field('yearBuilt', 'Year built', { ...num(1600), required: false }))),
   h('fieldset', {}, h('legend', {}, 'What they did to it'), h('div', { class: 'tags' }, catalog.map((c) =>
     h('label', { class: 'tag' }, h('input', { type: 'checkbox', name: 'improvements', value: c.key }), c.name)))),
+  h('fieldset', {}, h('legend', {}, 'Photo (optional)'), photoFields()),
   err, h('button', { class: 'btn' }, 'Send it in'));
-  return { title: 'Post a house', cls: 'page narrow', nodes: [h('h1', {}, 'Post a house'),
-    h('p', {}, 'Found a flip with a price from another planet? County records usually show what it last sold for.'), form] };
+  return { title: 'Post a house', cls: 'page narrow', nodes: [h('h1', {}, 'Post a house'), form] };
+}
+
+const photoFields = () => h('div', { class: 'grid' },
+  h('label', {}, 'Photo', h('input', { type: 'file', name: 'photo', accept: 'image/*' })),
+  h('label', {}, 'Who took it', h('input', { name: 'credit', maxlength: 80 })));
+
+/** Shrink a photo and re-save it as JPEG. This also removes the location phones store in photos. */
+async function shrink(file) {
+  if (!file?.size) return null;
+  let bmp;
+  try { bmp = await createImageBitmap(file); } catch { throw new Error('That file isn\'t a photo this browser can read.'); }
+  const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+  const c = h('canvas', { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.82);
 }
 
 // --- the math ------------------------------------------------------------------------
 function mathPage() {
   const sec = (t, ...ps) => h('section', {}, h('h2', {}, t), ...ps.map((p) => h('p', {}, p)));
   return { title: 'The math', cls: 'page narrow', nodes: [h('h1', {}, 'The math'),
-    sec('Reality', 'We take the last recorded purchase price and grow it 4% a year until today. Homes typically gain somewhere around 3 to 5% a year over the long run, so 4% sits in the middle, and the shaded band on each graph shows the whole range.'),
-    sec('Realty', 'That\'s the asking price. We don\'t adjust it. It does that by itself.'),
-    sec('What the work "costs"', 'Each improvement has a ballpark cost for an average house. We split the gap between Realty and Reality across the work in proportion to those costs. It\'s our arithmetic, not the seller\'s.'),
-    sec('What this leaves out', 'Real markets jump around. A neighborhood can beat 4% for good reasons, a house can sell cheap because it was falling down, and big hidden repairs may not show up here. This is a joke with a calculator, not an appraisal.'),
-    sec('House rules', 'Roast the price, not the person. We never show owner or agent names. If a house here is yours and something\'s wrong, use the report button on its page.')] };
+    sec('Reality', 'The starting price, grown 4% a year to today. The shaded band on each graph is 3% to 5%.'),
+    sec('Realty', 'The asking price.'),
+    sec('Starting price', 'The last recorded sale. Idaho and some other states keep sale prices private, so those houses start from a past list price or the county\'s assessed value. Each page says which.'),
+    sec('Cost of the work', 'Each improvement has an estimated cost for an average house. The amount over reality is split across the work in proportion to cost.'),
+    sec('Limits', 'Local markets move faster or slower than 4%, and hidden repairs may not show up here. These are not appraisals.')] };
 }
 
 // --- admin ---------------------------------------------------------------------------
@@ -295,6 +317,7 @@ function adminPage() {
     try {
       const q = await api('/admin/queue', undefined, auth());
       const row = (kind, x, title, detail) => h('article', { class: 'comment' }, h('b', {}, title), h('p', {}, detail),
+        x.photo ? h('img', { class: 'art photo', src: x.photo, alt: '' }) : null, x.photo ? h('p', { class: 'dim' }, `Photo: ${x.photoCredit}`) : null,
         x.link ? h('p', {}, h('a', { href: x.link, target: '_blank', rel: 'noopener noreferrer nofollow' }, x.link)) : null,
         h('p', { class: 'dim' }, `Status: ${x.status}. ${plural(x.reports, 'report')}.`),
         h('div', { class: 'acts' }, ...['keep', 'hide'].map((action) => h('button', { onclick: async () => {
@@ -306,9 +329,19 @@ function adminPage() {
     } catch (e) { err.textContent = e.message; out.replaceChildren(); }
   }
   return { title: 'Admin', cls: 'page narrow', nodes: [h('h1', {}, 'Admin'),
-    h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); load(); } }, h('label', {}, 'Admin password', pass), err, h('button', { class: 'btn' }, 'Open the queue')), out] };
+    h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); load(); } }, h('label', {}, 'Admin password', pass), err, h('button', { class: 'btn' }, 'Open the queue')), out,
+    h('h2', {}, 'Add a photo to a house'), h('form', { class: 'say', onsubmit: async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        await api(`/admin/houses/${f.get('id')}/photo`, { photo: await shrink(f.get('photo')), credit: f.get('credit') }, auth());
+        e.target.reset(); err.textContent = 'Photo saved.';
+      } catch (e2) { err.textContent = e2.message; }
+    } }, h('label', {}, 'House number (the number in its page address)', h('input', { name: 'id', type: 'number', min: 1, required: true })), photoFields(), h('button', { class: 'btn' }, 'Save photo'))] };
 }
 
 function lost() {
   return { title: 'Not found', cls: 'page', nodes: [h('h1', {}, 'Nothing at this address'), h('a', { href: '/', 'data-link': true }, 'Back to the houses')] };
 }
+
+go(); // last, so everything above is ready

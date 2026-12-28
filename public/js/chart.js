@@ -13,6 +13,7 @@ export function priceChart(house) {
 
   const points = [
     ...house.prices.filter((p) => p.kind !== 'assessed').map((p) => ({ t: Date.parse(p.date), v: p.price, kind: p.kind })),
+    ...(house.basis === 'assessed' ? [{ t: bought, v: house.purchasePrice, kind: 'start' }] : []),
     { t: now, v: house.askPrice, kind: 'ask' },
   ].filter((p) => p.t >= start && p.t <= now).sort((a, b) => a.t - b.t);
   const assessed = house.prices.filter((p) => p.kind === 'assessed').map((p) => ({ t: Date.parse(p.date), v: p.price })).filter((p) => p.t >= start && p.t <= now);
@@ -27,8 +28,8 @@ export function priceChart(house) {
   const plot = h('div', { class: 'plot', tabindex: 0, role: 'group', 'aria-label': 'Price chart. Use the left and right arrow keys to read values.' }, tip);
   const key = (cls, label) => h('span', {}, h('i', { class: `key ${cls}` }), label);
   holder.append(
-    h('div', { class: 'legend' }, key('realty', 'Realty: paid, then asked'), key('reality', 'Reality: 4% a year'),
-      key('range', 'Ordinary range: 3–5%'), assessed.length ? key('assessed', 'Tax-assessed value') : null),
+    h('div', { class: 'legend' }, key('realty', 'Realty: asking price'), key('reality', 'Reality: 4% a year'),
+      key('range', '3–5% a year'), assessed.length ? key('assessed', 'Tax-assessed value') : null),
     plot, table());
 
   let W = 0;
@@ -69,7 +70,7 @@ export function priceChart(house) {
 
     // Purchase label, then the two end labels, pushed apart if the prices nearly agree.
     const tight = x(bought) - M.left < 100;
-    svg.append(s('text', { x: x(bought) - (tight ? 0 : 4), y: y(house.purchasePrice) + (tight ? 21 : -12), 'text-anchor': tight ? 'middle' : 'end', class: 'label' }, `Bought ${short(house.purchasePrice)}`));
+    svg.append(s('text', { x: x(bought) - (tight ? 0 : 4), y: y(house.purchasePrice) + (tight ? 21 : -12), 'text-anchor': tight ? 'middle' : 'end', class: 'label' }, `${{ sale: 'Bought', list: 'Listed', assessed: 'Assessed' }[house.basis]} ${short(house.purchasePrice)}`));
     const ends = [['Realty', house.askPrice], ['Reality', at(now)]].map(([name, v]) => ({ name, v, y: y(v) })).sort((a, b) => a.y - b.y);
     const gap = 34 - (ends[1].y - ends[0].y);
     if (gap > 0) { ends[0].y -= gap / 2; ends[1].y += gap / 2; }
@@ -92,7 +93,7 @@ export function priceChart(house) {
       const last = points.filter((p) => p.t <= t + 15 * DAY).at(-1);
       const tax = assessed.filter((p) => p.t <= t).at(-1);
       const rows = [
-        last && ['realty', money(last.v), last.kind === 'ask' ? 'Asking' : 'Last sold for'],
+        last && ['realty', money(last.v), { ask: 'Asking', sale: 'Last sold for', start: 'Assessed' }[last.kind]],
         t >= bought - 15 * DAY && ['reality', money(at(t)), '4% a year'],
         t >= bought - 15 * DAY && ['range', `${short(at(t, RATE_LOW))}–${short(at(t, RATE_HIGH))}`, '3–5% range'],
         tax && ['assessed', money(tax.v), 'Tax-assessed'],
