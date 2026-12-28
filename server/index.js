@@ -14,6 +14,7 @@ if ((env.SEED_SAMPLES ?? 'true') !== 'false') {
 const port = Number(env.PORT) || 3000;
 createApp(db, {
   adminToken: env.ADMIN_TOKEN,
+  streetViewKey: env.STREETVIEW_KEY,
   trustProxy: env.TRUST_PROXY === 'true',
   secureCookies: env.SECURE_COOKIES === 'true',
 }).listen(port, () => console.log(`Realty vs. Reality is open at http://localhost:${port}`));

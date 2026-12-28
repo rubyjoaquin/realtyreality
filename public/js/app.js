@@ -43,6 +43,31 @@ const picture = (house, opts = {}) => (house.photoCredit
   ? h('img', { class: 'art photo', src: `/api/houses/${house.id}/photo`, alt: `Photo of ${house.address}`, loading: 'lazy' })
   : houseArt(house.id, { flipped: house.verdict.quickFlip, ...opts }));
 
+// Google Maps link that needs no key. With coordinates it opens Street View facing the house.
+const streetLink = (house) => (house.lat == null
+  ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${house.address}, ${house.city}, ${house.state} ${house.zip}`)}`
+  : `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${house.lat},${house.lng}`);
+
+/** The big picture on a house page: an uploaded photo, else Street View, else the drawing.
+ *  Google doesn't allow Street View beside another company's map, so never use this on the front page. */
+function mainPicture(house) {
+  const note = h('figcaption', { class: 'dim' }, house.photoCredit ? `Photo: ${house.photoCredit}` : 'Drawing, not a photo of this house.');
+  const real = house.source !== 'sample';
+  const figure = h('figure', {}, picture(house, { slider: true }), note,
+    real ? h('a', { class: 'btn ghost street', href: streetLink(house), target: '_blank', rel: 'noopener' }, house.lat == null ? 'See it on Google Maps' : 'See it on Google Street View') : null);
+  if (house.streetView && real && !house.photoCredit) {
+    api(`/houses/${house.id}/street`).then(({ date, credit }) => {
+      const img = h('img', { class: 'art photo', alt: `Street view of ${house.address}`, onload: () => {
+        figure.firstChild.replaceWith(img);
+        fill(note, `${credit}${date ? `, ${monthYear(date)}` : ''}. The camera may be off or the photo out of date. `,
+          h('a', { href: 'https://policies.google.com/privacy', target: '_blank', rel: 'noopener' }, 'Google privacy policy'));
+      } });
+      img.src = `/api/houses/${house.id}/street.jpg`;
+    }).catch(() => { /* no photo there, or today's limit is used up: keep the drawing */ });
+  }
+  return figure;
+}
+
 const overText = (v) => (v.overPct > 0 ? `${Math.round(v.overPct)}% over reality` : `${Math.abs(Math.round(v.overPct))}% under reality`);
 
 // --- browse --------------------------------------------------------------------------
@@ -208,7 +233,7 @@ async function housePage(id) {
     house.source === 'sample' ? h('p', { class: 'notice' }, 'Sample house. The address and numbers are made up.') : null,
     h('div', { class: 'head' }, h('div', {}, h('h1', {}, house.address), h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}${facts ? `. ${facts}` : ''}`))),
     h('div', { class: 'hero' },
-      h('figure', {}, picture(house, { slider: true }), h('figcaption', { class: 'dim' }, house.photoCredit ? `Photo: ${house.photoCredit}` : 'Drawing, not a photo of this house.')),
+      mainPicture(house),
       h('div', { class: 'verdict' },
         h('div', { class: 'side realty' }, h('span', {}, 'Realty'), h('strong', {}, money(house.askPrice)), h('small', {}, 'Asking price')),
         h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, `${money(house.purchasePrice)} in ${monthYear(house.purchaseDate)}, plus 4% a year`)),

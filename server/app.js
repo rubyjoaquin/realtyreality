@@ -3,6 +3,10 @@
 import { createHmac, createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { listHouses, getHouse, saveHouse, savePhoto, salt, REPORTS_TO_HIDE } from './db.js';
 import { CATALOG, BY_KEY } from './catalog.js';
+import { streetView } from './streetview.js';
+
+// Google's first 10,000 photos a month are free. 300 a day can't reach that.
+export const STREET_VIEWS_A_DAY = 300;
 
 // Pages get the same headers on Cloudflare from public/_headers. A test keeps the two in step.
 export const HEADERS = {
@@ -14,16 +18,17 @@ export const HEADERS = {
 
 class Oops extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export function createApi(db, { adminToken = '', secureCookies = false } = {}) {
+export function createApi(db, { adminToken = '', secureCookies = false, streetViewKey = '', fetchFn } = {}) {
   let key;
+  const street = streetViewKey ? streetView(streetViewKey, fetchFn) : null;
   const hash = (s) => createHmac('sha256', key).update(s).digest('hex').slice(0, 32);
 
-  async function limit(req, what, max, minutes) {
+  async function limit(req, what, max, minutes, who = req.ipHash) {
     const now = Date.now();
     if (Math.random() < 0.02) await db.prepare('DELETE FROM hits WHERE until < ?').run(now);
     const { n } = await db.prepare(`INSERT INTO hits VALUES (?1, 1, ?2) ON CONFLICT(k) DO UPDATE SET
       n = CASE WHEN until < ?3 THEN 1 ELSE n + 1 END, until = CASE WHEN until < ?3 THEN ?2 ELSE until END
-      RETURNING n`).get(`${what}:${req.ipHash}`, now + minutes * 6e4, now);
+      RETURNING n`).get(`${what}:${who}`, now + minutes * 6e4, now);
     if (n > max) throw new Oops(429, 'Too many tries. Wait a few minutes and try again.');
   }
 
@@ -32,6 +37,8 @@ export function createApi(db, { adminToken = '', secureCookies = false } = {}) {
       : "SELECT c.id FROM comments c JOIN houses h ON h.id = c.house_id WHERE c.id = ? AND c.status != 'hidden' AND h.status = 'visible'";
     if (!await db.prepare(sql).get(id)) throw new Oops(404, `That ${kind} isn't here any more.`);
   }
+
+  const place = (id) => db.prepare('SELECT address, city, state, zip, lat, lng FROM houses WHERE id = ?').get(id);
 
   async function requireAdmin(req) {
     if (!adminToken) throw new Oops(403, 'Admin is switched off. Set ADMIN_TOKEN to turn it on.');
@@ -54,7 +61,22 @@ export function createApi(db, { adminToken = '', secureCookies = false } = {}) {
     ['GET', /^\/api\/houses\/(\d+)$/, async (req, [id]) => {
       const house = await getHouse(db, id, req.visitor, req.ipHash);
       if (!house) throw new Oops(404, 'We can\'t find that house.');
-      return house;
+      return { ...house, streetView: !!street };
+    }],
+    // Street View: first ask if there's a photo (free), then get it (counts toward Google's free amount).
+    ['GET', /^\/api\/houses\/(\d+)\/street$/, async (req, [id]) => {
+      await visible('house', id);
+      await limit(req, 'street', 120, 10);
+      const found = await street?.find(await place(id));
+      if (!found) throw new Oops(404, 'No street photo for that house.');
+      return found;
+    }],
+    ['GET', /^\/api\/houses\/(\d+)\/street\.jpg$/, async (req, [id]) => {
+      await visible('house', id);
+      if (!street) throw new Oops(404, 'No street photo for that house.');
+      await limit(req, 'street-photo', 40, 60);
+      await limit(req, 'street-photo-all', STREET_VIEWS_A_DAY, 1440, 'everyone');
+      return new Picture(await street.image(await place(id)));
     }],
 
     ['POST', /^\/api\/houses$/, async (req, _, b) => {
@@ -156,7 +178,7 @@ export function createApi(db, { adminToken = '', secureCookies = false } = {}) {
       if (out instanceof Picture) {
         headers.delete('Set-Cookie');
         headers.set('Content-Type', out.type);
-        headers.set('Cache-Control', 'public, max-age=300');
+        headers.set('Cache-Control', out.cache);
         return new Response(out.bytes, { headers });
       }
       return Response.json(out, { headers });
@@ -209,7 +231,7 @@ function checkSpeech(s) {
   }
 }
 
-class Picture { constructor({ type, bytes }) { this.type = type; this.bytes = new Uint8Array(bytes); } }
+class Picture { constructor({ type, bytes, cache = 'public, max-age=300' }) { this.type = type; this.cache = cache; this.bytes = new Uint8Array(bytes); } }
 
 /** The browser shrinks photos and re-saves them as JPEG, which also drops location data. */
 function checkPhoto(b) {

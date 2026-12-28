@@ -31,6 +31,7 @@ in it is ever sent to a browser. A test fails if browser code so much as mention
 |---|---|
 | `RENTCAST_API_KEY` | Lets `npm run import` fetch real listings |
 | `ADMIN_TOKEN` | Password for `/admin`. Blank switches admin off |
+| `STREETVIEW_KEY` | Google key for curbside photos. Blank shows the drawing and a link to Street View |
 | `SEED_SAMPLES` | `false` removes the sample houses. Do this before launch |
 | `SECURE_COOKIES` | `true` once the site is on HTTPS |
 | `TRUST_PROXY` | `true` only behind one reverse proxy that sets `X-Forwarded-For` |
@@ -83,6 +84,7 @@ sample houses ───────────────────┘
 | `public/js/math.js` | All the math. The server and browser share this one file |
 | `server/catalog.js` | The improvements, and their estimated costs. **Edit this one freely** |
 | `server/rentcast.js` | Fetches and cleans RentCast data |
+| `server/streetview.js` | Curbside photos from Google Street View |
 | `server/ada-county.js` | This year's assessed values for Ada County, Idaho |
 | `server/schema.sql` | The database tables |
 | `server/db.js` | Database queries |
@@ -107,6 +109,24 @@ sample houses ───────────────────┘
 - Sales under $10,000 are ignored. They're usually family transfers recorded at $10.
 
 The improvement costs are rough guesses, not quotes. Change them in `server/catalog.js`.
+
+### Curbside photos
+
+Every real house page has a **See it on Google Street View** button. It's a plain link: no key, no cost.
+
+With a `STREETVIEW_KEY`, the page shows the photo itself. An uploaded photo always wins, and the drawing stays if Google
+has nothing within 150 meters. How it works:
+
+1. The browser asks this site, never Google, so visitors can't see the key.
+2. The server asks Google whether a photo exists, then passes it along. Nothing is saved, because Google doesn't allow it.
+3. The site stops at 300 photos a day, which keeps it under Google's free 10,000 a month. After that, drawings come back.
+
+To get a key: create a [Google Cloud](https://console.cloud.google.com) project with billing on, enable **Street View Static
+API**, and make an API key restricted to that one API. Set a daily quota of 300 there too, as a second safety net. On
+Cloudflare, add it under **Settings → Variables and Secrets** as a **Secret** named `STREETVIEW_KEY`.
+
+Street View photos only go on house pages. Google doesn't allow them on the same screen as another company's map, and the
+front page has an OpenStreetMap one.
 
 ### The community parts
 

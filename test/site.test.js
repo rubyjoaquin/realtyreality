@@ -6,7 +6,7 @@ import { verdict, receipt } from '../public/js/math.js';
 import { client, toHouse, rank } from '../server/rentcast.js';
 import { saveHouse, listHouses } from '../server/db.js';
 import { openDb } from '../server/open.js';
-import { HEADERS } from '../server/app.js';
+import { HEADERS, STREET_VIEWS_A_DAY, createApi } from '../server/app.js';
 import { createApp } from '../server/node-server.js';
 import { seed } from '../server/seed.js';
 
@@ -172,10 +172,47 @@ test('the site', async (t) => {
   });
 });
 
+test('Street View: shows photos, hides the key, and stops at the daily limit', async () => {
+  const db = openDb(':memory:');
+  await seed(db);
+  db.exec('UPDATE houses SET lat = 43.6, lng = -116.2');
+  let meta = { status: 'OK', date: '2024-05', copyright: '© Google', location: { lat: 43.6001, lng: -116.2 } };
+  let photos = 0;
+  const fetchFn = async (url) => {
+    if (url.includes('/metadata')) return Response.json(meta);
+    photos++;
+    return new Response(new Uint8Array([255, 216, 255]), { headers: { 'content-type': 'image/jpeg' } });
+  };
+  const api = createApi(db, { streetViewKey: 'SECRETKEY', fetchFn });
+  const get = (p, ip = '1.1.1.1') => api(new Request(`http://x/api/houses/1${p}`), ip);
+  assert.equal((await (await get('')).json()).streetView, true);
+  assert.deepEqual(await (await get('/street')).json(), { date: '2024-05', credit: '© Google' });
+  const img = await get('/street.jpg');
+  assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  assert.match(img.headers.get('cache-control'), /no-store/);
+
+  for (const bad of [{ status: 'ZERO_RESULTS' }, { ...meta, location: { lat: 43.7, lng: -116.2 } }]) {
+    meta = bad;
+    assert.equal((await get('/street')).status, 404);
+  }
+  meta = { status: 'REQUEST_DENIED', error_message: 'SECRETKEY' };
+  const log = console.error; console.error = () => {};
+  const denied = await get('/street');
+  console.error = log;
+  assert.equal(denied.status, 500);
+  assert.ok(!(await denied.text()).includes('SECRETKEY'));
+
+  for (let i = 0; i < STREET_VIEWS_A_DAY + 20; i++) await get('/street.jpg', `2.2.${i >> 4}.${i}`);
+  assert.equal(photos, STREET_VIEWS_A_DAY);
+  const off = createApi(db);
+  assert.equal((await off(new Request('http://x/api/houses/1/street'), '1.1.1.1')).status, 404);
+  assert.ok(STREET_VIEWS_A_DAY * 31 < 10_000);
+});
+
 test('nothing in the browser code mentions a secret', () => {
   const walk = (d) => readdirSync(d).flatMap((f) => (statSync(`${d}/${f}`).isDirectory() ? walk(`${d}/${f}`) : [`${d}/${f}`]));
   for (const f of walk('public').filter((x) => /\.(js|html|css)$/.test(x))) {
-    assert.doesNotMatch(readFileSync(f, 'utf8'), /RENTCAST|X-Api-Key|ADMIN_TOKEN|process\.env/, f);
+    assert.doesNotMatch(readFileSync(f, 'utf8'), /RENTCAST|X-Api-Key|ADMIN_TOKEN|STREETVIEW_KEY|process\.env/, f);
   }
 });
 

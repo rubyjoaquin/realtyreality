@@ -16,7 +16,7 @@ const wrap = (d1) => ({
 let api;
 export default {
   fetch(request, env) {
-    api ??= createApi(wrap(env.DB), { adminToken: env.ADMIN_TOKEN, secureCookies: new URL(request.url).protocol === 'https:' });
+    api ??= createApi(wrap(env.DB), { adminToken: env.ADMIN_TOKEN, streetViewKey: env.STREETVIEW_KEY, secureCookies: new URL(request.url).protocol === 'https:' });
     return api(request, request.headers.get('CF-Connecting-IP') ?? '');
   },
 };
