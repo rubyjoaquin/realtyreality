@@ -10,6 +10,6 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "realtyreality", "database_id": "1cc0e326-87c5-4426-899f-79fe66e41729" }
+    { "binding": "DB", "database_name": "realtyreality", "database_id": "a1ac3e7a-1736-4946-bd77-debdf791a493" }
   ]
 }
