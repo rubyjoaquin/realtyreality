@@ -49,21 +49,31 @@ const streetLink = (house) => (house.lat == null
   ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${house.address}, ${house.city}, ${house.state} ${house.zip}`)}`
   : `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${house.lat},${house.lng}`);
 
-/** The big picture on a house page: an uploaded photo, else Street View, else the drawing.
- *  Google doesn't allow Street View beside another company's map, so never use this on the front page. */
+// Every Street View photo costs one pull from the daily allowance, so a photo that has loaded is reused until the tab closes.
+const streetPhotos = new Map();
+const hasStreet = (house) => house.streetView && house.source !== 'sample' && !house.photoCredit;
+function streetPhoto(house) {
+  if (!streetPhotos.has(house.id)) {
+    const wait = api(`/houses/${house.id}/street`).then((info) => new Promise((done, fail) => {
+      const img = h('img', { class: 'art photo', alt: `Street view of ${house.address}`, onload: () => done({ ...info, img }), onerror: fail });
+      img.src = `/api/houses/${house.id}/street.jpg`;
+    }));
+    streetPhotos.set(house.id, wait);
+  }
+  return streetPhotos.get(house.id);
+}
+
+/** The big picture on a house page: an uploaded photo, else Street View, else the drawing. */
 function mainPicture(house) {
   const note = h('figcaption', { class: 'dim' }, house.photoCredit ? `Photo: ${house.photoCredit}` : 'Drawing, not a photo of this house.');
   const real = house.source !== 'sample';
   const figure = h('figure', {}, picture(house, { slider: true }), note,
     real ? h('a', { class: 'btn ghost street', href: streetLink(house), target: '_blank', rel: 'noopener' }, house.lat == null ? 'See it on Google Maps' : 'See it on Google Street View') : null);
-  if (house.streetView && real && !house.photoCredit) {
-    api(`/houses/${house.id}/street`).then(({ date, credit }) => {
-      const img = h('img', { class: 'art photo', alt: `Street view of ${house.address}`, onload: () => {
-        figure.firstChild.replaceWith(img);
-        fill(note, `${credit}${date ? `, ${monthYear(date)}` : ''}. The camera may be off or the photo out of date. `,
-          h('a', { href: 'https://policies.google.com/privacy', target: '_blank', rel: 'noopener' }, 'Google privacy policy'));
-      } });
-      img.src = `/api/houses/${house.id}/street.jpg`;
+  if (hasStreet(house)) {
+    streetPhoto(house).then(({ img, date, credit }) => {
+      figure.firstChild.replaceWith(img);
+      fill(note, `${credit}${date ? `, ${monthYear(date)}` : ''}. The camera may be off or the photo out of date. `,
+        h('a', { href: 'https://policies.google.com/privacy', target: '_blank', rel: 'noopener' }, 'Google privacy policy'));
     }).catch(() => { /* no photo there, or today's limit is used up: keep the drawing */ });
   }
   return figure;
@@ -103,6 +113,19 @@ async function home() {
   const split = h('div', { class: 'split' });
   let map; let pins; let fitted = '';
 
+  // Pull a street photo only once its card scrolls into view. Google doesn't allow Street View on the same
+  // screen as another company's map, so the cards go back to drawings while the map is open.
+  const mapped = () => split.classList.contains('mapped');
+  const seen = new IntersectionObserver((entries) => {
+    for (const { isIntersecting, target } of entries) {
+      if (!isIntersecting) continue;
+      seen.unobserve(target);
+      streetPhoto(all.find((x) => String(x.id) === target.dataset.id)).then(({ img }) => {
+        if (target.isConnected && !mapped()) target.firstChild.replaceWith(img);
+      }).catch(() => { /* no photo there, or today's limit is used up: keep the drawing */ });
+    }
+  });
+
   const render = () => {
     const q = filters.q.trim().toLowerCase();
     const shown = all.filter((x) => (!filters.flips || x.verdict.quickFlip)
@@ -110,11 +133,13 @@ async function home() {
     count.textContent = plural(shown.length, 'house');
     list.replaceChildren(...(shown.length ? shown.map(card)
       : [h('p', { class: 'empty' }, all.length ? 'No houses match.' : 'No houses yet.')]));
+    seen.disconnect();
+    if (!mapped()) for (const x of shown.filter(hasStreet)) seen.observe(list.querySelector(`[data-id="${x.id}"]`));
     drawPins(shown);
   };
 
   function drawPins(shown) {
-    if (!map) return;
+    if (!map || !mapped()) return;
     pins.clearLayers();
     const placed = shown.filter((x) => x.lat != null && x.lng != null);
     for (const x of placed) {
@@ -132,8 +157,9 @@ async function home() {
 
   const showMap = h('button', { class: 'btn ghost map-toggle', 'aria-pressed': 'false', onclick: () => {
     const on = split.classList.toggle('mapped');
-    showMap.textContent = on ? 'Show list' : 'Show map';
+    showMap.textContent = on ? 'Hide map' : 'Show map';
     showMap.setAttribute('aria-pressed', on);
+    if (on) startMap();
     map?.invalidateSize(); fitted = ''; render();
   } }, 'Show map');
 
@@ -150,14 +176,17 @@ async function home() {
     mapEl);
 
   return { cls: 'home', nodes: [split], ready() {
-    if (window.L) {
+    render();
+  } };
+
+  function startMap() {
+    if (window.L && !map) {
       map = L.map(mapEl, { scrollWheelZoom: true }).setView([39.5, -98.35], 4);
       map.attributionControl.setPrefix(false);
       L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
       pins = L.layerGroup().addTo(map);
     }
-    render();
-  } };
+  }
 }
 
 // --- one house -----------------------------------------------------------------------

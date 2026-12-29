@@ -117,7 +117,7 @@ The improvement costs are rough guesses, not quotes. Change them in `server/cata
 
 Every real house page has a **See it on Google Street View** button. It's a plain link: no key, no cost.
 
-With a `STREETVIEW_KEY`, the page shows the photo itself. An uploaded photo always wins, and the drawing stays if Google
+With a `STREETVIEW_KEY`, house pages and the front page show the photo itself. An uploaded photo always wins, and the drawing stays if Google
 has nothing within 150 meters. How it works:
 
 1. The browser asks this site, never Google, so visitors can't see the key.
@@ -132,8 +132,11 @@ To get a key: create a [Google Cloud](https://console.cloud.google.com) project 
 API**, and make an API key restricted to that one API. Set a daily quota of 300 there too, as a second safety net. On
 Cloudflare, add it under **Settings → Variables and Secrets** as a **Secret** named `STREETVIEW_KEY`.
 
-Street View photos only go on house pages. Google doesn't allow them on the same screen as another company's map, and the
-front page has an OpenStreetMap one.
+**What uses up photos.** Each photo shown is one pull from Google, for every visitor. The front page pulls a photo only when
+its card scrolls into view, and reuses it until the tab is closed or reloaded. Photos you upload never use a pull.
+
+Google doesn't allow Street View photos on the same screen as another company's map. So the map sits behind **Show map**, and
+the cards switch to drawings while it's open.
 
 ### The community parts
 

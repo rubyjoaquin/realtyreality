@@ -188,6 +188,7 @@ test('Street View: shows photos, hides the key, and stops at the daily limit', a
   const api = createApi(db, { streetViewKey: 'SECRETKEY', fetchFn });
   const get = (p, ip = '1.1.1.1') => api(new Request(`http://x/api/houses/1${p}`), ip);
   assert.equal((await (await get('')).json()).streetView, true);
+  assert.equal((await (await api(new Request('http://x/api/houses'), '1.1.1.1')).json())[0].streetView, true);
   assert.deepEqual(await (await get('/street')).json(), { date: '2024-05', credit: '© Google' });
   const img = await get('/street.jpg');
   assert.equal(img.headers.get('content-type'), 'image/jpeg');

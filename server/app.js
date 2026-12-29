@@ -55,7 +55,7 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
 
   // --- routes ----------------------------------------------------------------------
   const routes = [
-    ['GET', /^\/api\/houses$/, () => listHouses(db)],
+    ['GET', /^\/api\/houses$/, async () => (await listHouses(db)).map((h) => ({ ...h, streetView: !!street }))],
     ['GET', /^\/api\/houses\/(\d+)\/photo$/, async (req, [id]) => {
       await visible('house', id);
       const p = await db.prepare('SELECT type, bytes FROM photos WHERE house_id = ?').get(id);
@@ -81,7 +81,7 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
       await visible('house', id);
       const house = await place(id);
       if (!street || house.camera?.off) throw new Oops(404, 'No street photo for that house.');
-      await limit(req, 'street-photo', 40, 60);
+      await limit(req, 'street-photo', 60, 60);
       await limit(req, 'street-photo-all', STREET_VIEWS_A_DAY, 1440, 'everyone');
       return new Picture(await street.image(house));
     }],
