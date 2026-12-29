@@ -63,7 +63,7 @@ function scene(id, flipped) {
   );
 }
 
-/** A street of houses. Every third one has been flipped. Sky and lawn colors come from the stylesheet. */
+/** A street of houses. Every third one has been flipped. The stylesheet flattens it to one color. */
 export function streetscape() {
   const tree = (x, k) => s('g', { transform: `translate(${x} 232) scale(${k})` }, r(-7, -74, 14, 74, '#7a5a3f'),
     s('circle', { cx: 0, cy: -104, r: 46, fill: '#3f8f5a' }), s('circle', { cx: -28, cy: -78, r: 28, fill: '#55a568' }));

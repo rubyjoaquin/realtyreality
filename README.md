@@ -99,7 +99,7 @@ sample houses ───────────────────┘
 | `public/js/atlas.js` | The map, and the flight into a listing |
 | `public/js/chart.js` | The graph |
 | `public/js/camera.js` | Reads the camera angle out of a Google Street View link |
-| `public/js/house-art.js` | The before-and-after house drawings, and the street scene |
+| `public/js/house-art.js` | The before-and-after house drawings, and the roofline behind listings |
 
 ### The math
 
@@ -137,14 +137,20 @@ Cloudflare, add it under **Settings → Variables and Secrets** as a **Secret** 
 its card scrolls into view, and reuses it until the tab is closed or reloaded. Photos you upload never use a pull.
 
 Google doesn't allow Street View photos on the same screen as another company's map. So the front page opens with the map
-and drawings, and **Hide map** switches to street photos. No photos are pulled while the map is open.
+and a small graph on each card, and **Hide map** switches to street photos. No photos are pulled while the map is open.
+
+### The summary strip
+
+Above the list: total asking price, total reality, the median gap, and how many houses are over reality. Every house is a
+dot, placed by how far its asking price is from reality. Click one to open it. Searching or filtering updates all of it.
+The graph on each card runs from the starting price to today, with the gap shaded.
 
 ### Opening a listing
 
 1. Clicking a house clears the front page and shows the map with every house on it.
 2. The map flies down to that house while the listing loads (`public/js/atlas.js`).
 3. The listing slides up over the map. **Back** at the top right returns to the same spot on the front page.
-4. If the house has a Street View photo, the map fades to a painted street first, then the photo appears. That keeps to
+4. If the house has a Street View photo, the map fades to a plain roofline first, then the photo appears. That keeps to
    Google's rule above. **Show map** swaps the map back in, with the drawing in place of the photo.
 
 People who ask their device for less motion skip the flight. Each flight loads about 200 map tiles on a big screen.

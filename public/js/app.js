@@ -1,6 +1,6 @@
 import { h, fill, api, money, short, monthYear, plural, held } from './dom.js';
-import { houseArt, streetscape } from './house-art.js';
-import { priceChart } from './chart.js';
+import { houseArt } from './house-art.js';
+import { priceChart, sparkline } from './chart.js';
 import { receipt } from './math.js';
 import { readStreetLink } from './camera.js';
 import { placeMap, drawPins, fitAll, scenery, mapEl, heat, tag, placed } from './atlas.js';
@@ -149,7 +149,7 @@ function card(house) {
   const bar = (cls, name, n) => h('div', { class: `duel ${cls}` }, h('span', {}, name), h('b', {}, money(n)),
     h('i', { vars: { '--w': `${(n / max) * 100}%` } }));
   return h('a', { class: `card ${heat(v.overPct)}`, href: `/house/${house.id}`, 'data-link': true, 'data-id': house.id },
-    picture(house), h('b', { class: 'flag' }, tag(v.overPct)),
+    house.photoCredit ? picture(house) : sparkline(house), h('b', { class: 'flag' }, tag(v.overPct)),
     h('div', { class: 'card-body' },
       h('h3', {}, house.address),
       h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}`, house.source === 'sample' ? h('span', { class: 'sample' }, 'Made-up sample') : null),
@@ -158,12 +158,41 @@ function card(house) {
       house.offerCount ? h('p', { class: 'crowd' }, 'Users would pay ', h('b', {}, money(house.offerAverage))) : null));
 }
 
+/** The strip above the list: totals, and every house placed by how far its asking price is from reality. */
+function overview(shown) {
+  if (!shown.length) return [];
+  const total = (f) => shown.reduce((n, x) => n + f(x), 0);
+  const pcts = shown.map((x) => x.verdict.overPct).sort((a, b) => a - b);
+  const half = pcts.length / 2;
+  const median = (pcts[Math.floor(half)] + pcts[Math.ceil(half) - 1]) / 2;
+  const stat = (name, value, cls) => h('div', {}, h('dt', {}, name), h('dd', { class: cls }, value));
+
+  const low = Math.min(-25, Math.floor(pcts[0] / 25) * 25); const high = Math.max(50, Math.ceil(pcts.at(-1) / 25) * 25);
+  const at = (p) => ((p - low) / (high - low)) * 100;
+  const step = high - low > 400 ? 100 : 50;
+  const ticks = Array.from({ length: Math.floor(high / step) + 1 }, (_, i) => i * step);
+  const stacks = new Map();
+  const dots = [...shown].sort((a, b) => a.verdict.overPct - b.verdict.overPct).map((x) => {
+    const slot = Math.round(at(x.verdict.overPct) / 3);
+    const up = stacks.get(slot) ?? 0;
+    stacks.set(slot, up + 1);
+    const label = `${x.address}: ${overText(x.verdict)}`;
+    return h('a', { href: `/house/${x.id}`, 'data-link': true, tabindex: -1, title: label, 'aria-label': label, class: heat(x.verdict.overPct), vars: { '--x': `${slot * 3}%`, '--up': up } });
+  });
+  return [
+    h('dl', { class: 'stats' }, stat('Realty, total asking', short(total((x) => x.askPrice)), 'realty'), stat('Reality, total at 4%', short(total((x) => x.verdict.reality)), 'reality'),
+      stat('Median vs. reality', tag(median)), stat('Over reality', `${pcts.filter((p) => p > 0).length} of ${pcts.length}`)),
+    h('figure', { class: 'spread', vars: { '--rows': Math.max(...stacks.values()) } }, h('figcaption', {}, 'Asking price vs. reality, by house'),
+      h('div', { class: 'dots' }, ticks.map((t) => h('span', { class: t ? 'at' : 'at zero', vars: { '--x': `${at(t)}%` } }, h('i', {}, t ? `+${t}%` : 'Reality'))), dots))];
+}
+
 async function home() {
   const all = await api('/houses');
   known = all;
   const list = h('div', { class: 'cards' });
   const count = h('p', { class: 'count', 'aria-live': 'polite' });
   const split = h('div', { class: `split${mapOn && window.L ? ' mapped' : ''}` });
+  const summary = h('section', { class: 'summary', 'aria-label': 'All houses at a glance' });
   let fitted = '';
 
   // Pull a street photo only once its card scrolls into view. Google doesn't allow Street View on the same
@@ -189,6 +218,7 @@ async function home() {
     seen.disconnect();
     if (!mapped()) for (const x of shown.filter(hasStreet)) seen.observe(list.querySelector(`[data-id="${x.id}"]`));
     pin(shown);
+    fill(summary, ...overview(shown));
   };
 
   function pin(shown) {
@@ -220,12 +250,7 @@ async function home() {
         showMap),
       count, list));
 
-  // Every house added up, as two yard signs.
-  const total = (f) => all.reduce((n, x) => n + f(x), 0);
-  const sign = (cls, name, n) => h('div', { class: `sign ${cls}` }, h('span', {}, name), h('b', {}, short(n)));
-  const banner = h('div', { class: 'banner' }, streetscape(), all.length ? h('div', { class: 'signs' },
-    sign('realty', `Realty, all ${all.length}`, total((x) => x.askPrice)), sign('reality', `Reality, all ${all.length}`, total((x) => x.verdict.reality))) : null);
-  return { cls: 'home', nodes: [banner, split], ready: render };
+  return { cls: 'home', nodes: [summary, split], ready: render };
 }
 
 // --- one house -----------------------------------------------------------------------

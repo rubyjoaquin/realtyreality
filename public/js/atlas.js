@@ -1,5 +1,5 @@
 // The one map on the site. The front page borrows it for "Show map", and a listing opens by flying it down to
-// the house. Behind a listing it sits on #stage, in front of a painted street.
+// the house. Behind a listing it sits on #stage, in front of a plain roofline.
 import { h } from './dom.js';
 import { streetscape } from './house-art.js';
 
@@ -68,7 +68,7 @@ export const scenery = {
     stage.classList.add('mapped');
     return true;
   },
-  /** Fade the map away and show the painted street. Resolves once the map is completely gone. */
+  /** Fade the map away and show the plain roofline. Resolves once the map is completely gone. */
   async paint() {
     stage.hidden = false;
     if (!stage.classList.contains('mapped')) return;
