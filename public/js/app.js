@@ -133,6 +133,7 @@ function mainPicture(house) {
 const overText = (v) => (v.overPct > 0 ? `${Math.round(v.overPct)}% over reality` : `${Math.abs(Math.round(v.overPct))}% under reality`);
 
 // --- browse --------------------------------------------------------------------------
+let mapOn = true; // the front page opens with the map; Hide map sticks until the page is reloaded
 const filters = { q: '', flips: false, sort: 'over' };
 const sorts = {
   over: ['Furthest from reality', (a, b) => b.verdict.overPct - a.verdict.overPct],
@@ -162,7 +163,7 @@ async function home() {
   known = all;
   const list = h('div', { class: 'cards' });
   const count = h('p', { class: 'count', 'aria-live': 'polite' });
-  const split = h('div', { class: 'split' });
+  const split = h('div', { class: `split${mapOn && window.L ? ' mapped' : ''}` });
   let fitted = '';
 
   // Pull a street photo only once its card scrolls into view. Google doesn't allow Street View on the same
@@ -200,13 +201,13 @@ async function home() {
     if (ids && ids !== fitted) { fitAll(shown); fitted = ids; }
   }
 
-  const showMap = h('button', { class: 'btn ghost map-toggle', 'aria-pressed': 'false', onclick: () => {
-    const on = split.classList.toggle('mapped');
+  const showMap = h('button', { class: 'btn ghost map-toggle', 'aria-pressed': String(mapOn), onclick: () => {
+    const on = mapOn = split.classList.toggle('mapped');
     showMap.textContent = on ? 'Hide map' : 'Show map';
     showMap.setAttribute('aria-pressed', on);
     if (!on) mapEl.remove();
     fitted = ''; render();
-  } }, 'Show map');
+  } }, mapOn ? 'Hide map' : 'Show map');
 
   split.append(
     h('section', { class: 'list' },
