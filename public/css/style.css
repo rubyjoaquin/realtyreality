@@ -58,9 +58,8 @@ nav a:not(.btn) { white-space: nowrap; color: #fff; text-decoration: none; font-
 #stage .leaflet-control-zoom { display: none; } #stage .leaflet-top { top: var(--head); }
 
 /* browse */
-.split.mapped { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
-.split #map { position: sticky; top: var(--head); height: calc(100dvh - var(--head)); }
-.list { max-width: 1400px; margin: 0 auto; padding: 24px 20px 40px; } .mapped .list { margin: 0; }
+.split { display: flex; flex-direction: column; } .split #map { order: -1; height: 56dvh; border-bottom: 1px solid var(--line); }
+.list { width: 100%; max-width: 1400px; margin: 0 auto; padding: 24px 20px 40px; }
 #map { position: relative; background: #cfe3ec; z-index: 0; }
 .tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 14px; }
 input:not([type=checkbox], [type=range]), select, textarea { background: var(--paper); border: 2px solid #8fabbf; border-radius: 8px; padding: 9px 12px; min-width: 0; }
@@ -194,8 +193,7 @@ form label:not(.tag) { display: grid; gap: 5px; font-weight: 600; width: 100%; }
 .post .err { margin-bottom: 14px; } .done { margin-top: 24px; } .done p { margin: 8px 0 18px; }
 
 @media (max-width: 860px) {
-  .split.mapped { display: flex; flex-direction: column; align-items: stretch; } .list { width: 100%; padding: 20px 16px 40px; }
-  .split #map { position: relative; top: 0; order: -1; height: 46dvh; }
+  .list { padding: 20px 16px 40px; } .split #map { height: 46dvh; }
   .summary { grid-template-columns: minmax(0, 1fr); padding: 16px; } .stats { grid-template-columns: 1fr 1fr; }
   .hero, .pay-grid { grid-template-columns: minmax(0, 1fr); } .over { padding-inline: 10px; } .page.narrow { margin: 16px 10px; padding: 24px 18px 40px; }
 }

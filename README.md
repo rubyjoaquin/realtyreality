@@ -136,8 +136,9 @@ Cloudflare, add it under **Settings → Variables and Secrets** as a **Secret** 
 **What uses up photos.** Each photo shown is one pull from Google, for every visitor. The front page pulls a photo only when
 its card scrolls into view, and reuses it until the tab is closed or reloaded. Photos you upload never use a pull.
 
-Google doesn't allow Street View photos on the same screen as another company's map. So the front page opens with the map
-and a small graph on each card, and **Hide map** switches to street photos. No photos are pulled while the map is open.
+Google doesn't allow Street View photos on the same screen as another company's map. So on the front page the map comes
+first, with the houses below it. Cards show a small graph while the map is on screen, and switch to street photos once it
+has scrolled away. **Hide map** shows the photos right away.
 
 ### The summary strip
 

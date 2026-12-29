@@ -195,37 +195,50 @@ async function home() {
   const summary = h('section', { class: 'summary', 'aria-label': 'All houses at a glance' });
   let fitted = '';
 
-  // Pull a street photo only once its card scrolls into view. Google doesn't allow Street View on the same
-  // screen as another company's map, so the cards go back to drawings while the map is open.
+  // Google doesn't allow Street View on the same screen as another company's map. So cards show a graph while the map
+  // is on or near the screen, and street photos once it has scrolled away. A photo is only pulled when its card is in view.
   const mapped = () => split.classList.contains('mapped');
+  const cardOf = (x) => list.querySelector(`[data-id="${x.id}"]`);
+  let shown = [];
+  let mapNear = mapOn && !!window.L;
   const seen = new IntersectionObserver((entries) => {
+    if (mapNear) return;
     for (const { isIntersecting, target } of entries) {
       if (!isIntersecting) continue;
       seen.unobserve(target);
       streetPhoto(all.find((x) => String(x.id) === target.dataset.id)).then(({ img }) => {
-        if (target.isConnected && !mapped()) target.firstChild.replaceWith(img);
-      }).catch(() => { /* no photo there, or today's limit is used up: keep the drawing */ });
+        if (target.isConnected && !mapNear) target.firstChild.replaceWith(img);
+      }).catch(() => { /* no photo there, or today's limit is used up: keep the graph */ });
     }
   });
+  const lookForPhotos = () => { seen.disconnect(); for (const x of shown.filter(hasStreet)) seen.observe(cardOf(x)); };
+  // Runs on every scroll, which the browser does before it draws, so the two never share even one frame.
+  const checkMap = () => {
+    if (!split.isConnected) { removeEventListener('scroll', checkMap); removeEventListener('resize', checkMap); return; }
+    const near = mapped() && mapEl.getBoundingClientRect().bottom > -160;
+    if (near === mapNear) return;
+    mapNear = near;
+    if (near) for (const x of shown.filter(hasStreet)) cardOf(x).firstChild.replaceWith(sparkline(x));
+    lookForPhotos();
+  };
 
   const render = () => {
     const q = filters.q.trim().toLowerCase();
-    const shown = all.filter((x) => (!filters.flips || x.verdict.quickFlip)
+    shown = all.filter((x) => (!filters.flips || x.verdict.quickFlip)
       && `${x.address} ${x.city} ${x.state} ${x.zip}`.toLowerCase().includes(q)).sort(sorts[filters.sort][1]);
     count.textContent = plural(shown.length, 'house');
     list.replaceChildren(...(shown.length ? shown.map(card)
       : [h('p', { class: 'empty' }, all.length ? 'No houses match.' : 'No houses yet.')]));
-    seen.disconnect();
-    if (!mapped()) for (const x of shown.filter(hasStreet)) seen.observe(list.querySelector(`[data-id="${x.id}"]`));
-    pin(shown);
+    lookForPhotos();
+    pin();
     fill(summary, ...overview(shown));
   };
 
-  function pin(shown) {
+  function pin() {
     if (!mapped() || !placeMap(split)) return;
     drawPins(shown, { on: (type, x) => {
       if (type === 'click') go(`/house/${x.id}`);
-      else list.querySelector(`[data-id="${x.id}"]`)?.classList.toggle('lit', type === 'mouseover');
+      else cardOf(x)?.classList.toggle('lit', type === 'mouseover');
     } });
     const ids = shown.filter(placed).map((x) => x.id).sort().join();
     if (ids && ids !== fitted) { fitAll(shown); fitted = ids; }
@@ -236,7 +249,7 @@ async function home() {
     showMap.textContent = on ? 'Hide map' : 'Show map';
     showMap.setAttribute('aria-pressed', on);
     if (!on) mapEl.remove();
-    fitted = ''; render();
+    fitted = ''; mapNear = on; render(); checkMap();
   } }, mapOn ? 'Hide map' : 'Show map');
 
   split.append(
@@ -250,7 +263,7 @@ async function home() {
         showMap),
       count, list));
 
-  return { cls: 'home', nodes: [summary, split], ready: render };
+  return { cls: 'home', nodes: [summary, split], ready() { render(); addEventListener('scroll', checkMap, { passive: true }); addEventListener('resize', checkMap); } };
 }
 
 // --- one house -----------------------------------------------------------------------
