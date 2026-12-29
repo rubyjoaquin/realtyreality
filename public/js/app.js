@@ -2,6 +2,7 @@ import { h, fill, api, money, monthYear, plural, held } from './dom.js';
 import { houseArt } from './house-art.js';
 import { priceChart } from './chart.js';
 import { receipt } from './math.js';
+import { readStreetLink } from './camera.js';
 
 const main = document.getElementById('main');
 const pages = [
@@ -355,6 +356,19 @@ function adminPage() {
       h('h2', {}, 'Reported comments'), ...(q.comments.length ? q.comments.map((x) => row('comments', x, x.name, x.body)) : [h('p', { class: 'dim' }, 'Nothing waiting.')]));
     } catch (e) { err.textContent = e.message; out.replaceChildren(); }
   }
+  const aimed = h('p', { role: 'status' });
+  const aim = async (e, reset) => {
+    e.preventDefault();
+    const form = e.target.closest('form');
+    const f = new FormData(form);
+    try {
+      const camera = reset ? { reset: true } : readStreetLink(f.get('link'));
+      if (!camera) throw new Error('That isn\'t a full Street View link. Copy it from the address bar, not the Share button.');
+      if (!f.get('id')) throw new Error('Add the house number.');
+      await api(`/admin/houses/${f.get('id')}/camera`, camera, auth());
+      fill(aimed, reset ? 'Back to Google\'s own angle. ' : 'Saved. ', h('a', { href: `/house/${f.get('id')}`, 'data-link': true }, 'See the house'));
+    } catch (e2) { aimed.textContent = e2.message; }
+  };
   return { title: 'Admin', cls: 'page narrow', nodes: [h('h1', {}, 'Admin'),
     h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); load(); } }, h('label', {}, 'Admin password', pass), err, h('button', { class: 'btn' }, 'Open the queue')), out,
     h('h2', {}, 'Add a photo to a house'), h('form', { class: 'say', onsubmit: async (e) => {
@@ -364,7 +378,13 @@ function adminPage() {
         await api(`/admin/houses/${f.get('id')}/photo`, { photo: await shrink(f.get('photo')), credit: f.get('credit') }, auth());
         e.target.reset(); err.textContent = 'Photo saved.';
       } catch (e2) { err.textContent = e2.message; }
-    } }, h('label', {}, 'House number (the number in its page address)', h('input', { name: 'id', type: 'number', min: 1, required: true })), photoFields(), h('button', { class: 'btn' }, 'Save photo'))] };
+    } }, h('label', {}, 'House number (the number in its page address)', h('input', { name: 'id', type: 'number', min: 1, required: true })), photoFields(), h('button', { class: 'btn' }, 'Save photo')),
+    h('h2', {}, 'Aim the Street View camera'),
+    h('p', {}, 'Open the house in Google Street View on a computer, turn and zoom until it looks right, then copy the link from the address bar.'),
+    h('form', { class: 'say', onsubmit: (e) => aim(e) },
+      h('label', {}, 'House number (the number in its page address)', h('input', { name: 'id', type: 'number', min: 1, required: true })),
+      h('label', {}, 'Street View link', h('input', { name: 'link', autocomplete: 'off' })), aimed,
+      h('div', { class: 'pair' }, h('button', { class: 'btn' }, 'Save camera'), h('button', { type: 'button', class: 'btn ghost', onclick: (e) => aim(e, true) }, 'Use Google\'s angle')))] };
 }
 
 function lost() {

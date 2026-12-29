@@ -9,6 +9,8 @@ import { openDb } from '../server/open.js';
 import { HEADERS, STREET_VIEWS_A_DAY, createApi } from '../server/app.js';
 import { createApp } from '../server/node-server.js';
 import { seed } from '../server/seed.js';
+import { bearing } from '../server/streetview.js';
+import { readStreetLink } from '../public/js/camera.js';
 
 const near = (a, b, tol = 1) => assert.ok(Math.abs(a - b) <= tol, `${a} is not close to ${b}`);
 
@@ -207,6 +209,40 @@ test('Street View: shows photos, hides the key, and stops at the daily limit', a
   const off = createApi(db);
   assert.equal((await off(new Request('http://x/api/houses/1/street'), '1.1.1.1')).status, 404);
   assert.ok(STREET_VIEWS_A_DAY * 31 < 10_000);
+});
+
+test('Street View: an admin can aim the camera and undo it', async () => {
+  assert.deepEqual([[1, 0], [0, 1], [-1, 0], [0, -1]].map(([lat, lng]) => bearing({ lat: 0, lng: 0 }, { lat, lng })), [0, 90, 180, 270]);
+  assert.deepEqual(readStreetLink('https://www.google.com/maps/@43.6001,-116.2,3a,75y,210.5h,95t/data=!3m7'), { lat: 43.6001, lng: -116.2, heading: 210.5, pitch: 5, fov: 75 });
+  assert.equal(readStreetLink('https://maps.app.goo.gl/abc'), null);
+  assert.equal(readStreetLink('https://www.google.com/maps/@43.6,-116.2,15z'), null);
+
+  const db = openDb(':memory:');
+  await seed(db);
+  db.exec('UPDATE houses SET lat = 43.6, lng = -116.2');
+  let last;
+  const fetchFn = async (url) => {
+    last = new URL(url).searchParams;
+    return url.includes('/metadata') ? Response.json({ status: 'OK', location: { lat: 43.5995, lng: -116.2 } })
+      : new Response(new Uint8Array([255, 216, 255]), { headers: { 'content-type': 'image/jpeg' } });
+  };
+  const api = createApi(db, { streetViewKey: 'k', adminToken: 'pw', fetchFn });
+  const aim = (b, pw = 'pw') => api(new Request('http://x/api/admin/houses/1/camera', { method: 'POST', body: JSON.stringify(b),
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${pw}` } }), '1.1.1.1');
+  const photo = () => api(new Request('http://x/api/houses/1/street.jpg'), '1.1.1.1');
+
+  assert.equal((await aim({ lat: 43.5995, lng: -116.2 }, 'nope')).status, 401);
+  assert.equal((await aim({ lat: 'x', lng: -116.2 })).status, 400);
+  assert.equal((await aim({ lat: 43.5995, lng: -116.2, fov: 500 })).status, 400);
+  await photo();
+  assert.match(last.get('location'), /Sample Street/);
+  assert.equal(last.get('heading'), null);
+  assert.equal((await (await aim({ lat: 43.5995, lng: -116.2, fov: 40 })).json()).camera.heading, 0); // house is due north
+  await photo();
+  assert.deepEqual(['location', 'heading', 'fov'].map((k) => last.get(k)), ['43.5995,-116.2', '0', '40']);
+  await aim({ reset: true });
+  await photo();
+  assert.match(last.get('location'), /Sample Street/);
 });
 
 test('nothing in the browser code mentions a secret', () => {

@@ -97,6 +97,7 @@ sample houses ───────────────────┘
 | `server/seed.js` | The sample houses |
 | `public/js/app.js` | The pages |
 | `public/js/chart.js` | The graph |
+| `public/js/camera.js` | Reads the camera angle out of a Google Street View link |
 | `public/js/house-art.js` | The before-and-after house drawings |
 
 ### The math
@@ -122,6 +123,9 @@ has nothing within 150 meters. How it works:
 1. The browser asks this site, never Google, so visitors can't see the key.
 2. The server asks Google whether a photo exists, then passes it along. Nothing is saved, because Google doesn't allow it.
 3. The site stops at 300 photos a day, which keeps it under Google's free 10,000 a month. After that, drawings come back.
+
+**Wrong angle?** Open the house in Google Street View on a computer, turn and zoom until it looks right, copy the link from
+the address bar, and paste it under **Aim the Street View camera** in `/admin`. **Use Google's angle** undoes it.
 
 To get a key: create a [Google Cloud](https://console.cloud.google.com) project with billing on, enable **Street View Static
 API**, and make an API key restricted to that one API. Set a daily quota of 300 there too, as a second safety net. On

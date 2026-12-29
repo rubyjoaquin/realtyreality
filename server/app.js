@@ -3,7 +3,7 @@
 import { createHmac, createHash, timingSafeEqual, randomUUID } from 'node:crypto';
 import { listHouses, getHouse, saveHouse, savePhoto, salt, REPORTS_TO_HIDE } from './db.js';
 import { CATALOG, BY_KEY } from './catalog.js';
-import { streetView } from './streetview.js';
+import { streetView, bearing } from './streetview.js';
 
 // Google's first 10,000 photos a month are free. 300 a day can't reach that.
 export const STREET_VIEWS_A_DAY = 300;
@@ -38,7 +38,12 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
     if (!await db.prepare(sql).get(id)) throw new Oops(404, `That ${kind} isn't here any more.`);
   }
 
-  const place = (id) => db.prepare('SELECT address, city, state, zip, lat, lng FROM houses WHERE id = ?').get(id);
+  // Camera settings live in the meta table, so older databases need no change.
+  async function place(id) {
+    const h = await db.prepare(`SELECT address, city, state, zip, lat, lng,
+      (SELECT value FROM meta WHERE key = 'camera:' || houses.id) AS camera FROM houses WHERE id = ?`).get(id);
+    return h && { ...h, camera: h.camera ? JSON.parse(h.camera) : null };
+  }
 
   async function requireAdmin(req) {
     if (!adminToken) throw new Oops(403, 'Admin is switched off. Set ADMIN_TOKEN to turn it on.');
@@ -69,7 +74,7 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
       await limit(req, 'street', 120, 10);
       const found = await street?.find(await place(id));
       if (!found) throw new Oops(404, 'No street photo for that house.');
-      return found;
+      return { date: found.date, credit: found.credit };
     }],
     ['GET', /^\/api\/houses\/(\d+)\/street\.jpg$/, async (req, [id]) => {
       await visible('house', id);
@@ -147,6 +152,27 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
       if (!photo) throw new Oops(400, 'Choose a photo.');
       await savePhoto(db, id, photo);
       return { ok: true };
+    }],
+
+    // Aim the Street View camera. Leave heading out to face the house. Send { reset: true } to undo.
+    ['POST', /^\/api\/admin\/houses\/(\d+)\/camera$/, async (req, [id], b) => {
+      await requireAdmin(req);
+      const house = await place(id);
+      if (!house) throw new Oops(404, 'No house with that number.');
+      if (!street) throw new Oops(400, 'Street View is switched off. Set STREETVIEW_KEY to turn it on.');
+      if (b.reset) {
+        await db.prepare("DELETE FROM meta WHERE key = 'camera:' || ?").run(String(Number(id)));
+        return { ok: true };
+      }
+      const camera = checkCamera(b);
+      const found = await street.find({ ...house, camera });
+      if (!found) throw new Oops(400, 'Google has no street photo within 150 meters of the house from there.');
+      if (camera.heading == null) {
+        if (house.lat == null || !found.spot) throw new Oops(400, 'Add a direction for this house.');
+        camera.heading = bearing(found.spot, house);
+      }
+      await db.prepare("INSERT OR REPLACE INTO meta VALUES ('camera:' || ?, ?)").run(String(Number(id)), JSON.stringify(camera));
+      return { ok: true, camera, spot: found.spot, date: found.date };
     }],
 
     ['POST', /^\/api\/admin\/(house|comment)s\/(\d+)$/, async (req, [kind, id], b) => {
@@ -241,6 +267,16 @@ function checkPhoto(b) {
   if (bytes.length < 100 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) throw new Oops(400, 'That file isn\'t a photo we can read.');
   if (bytes.length > 1_500_000) throw new Oops(400, 'That photo is too big. Try a smaller one.');
   return { type: 'image/jpeg', bytes, credit: text(b.credit, 'Photo credit', 2, 80) };
+}
+
+function checkCamera(b) {
+  const n = (v, label, min, max, fallback) => {
+    if (v == null && fallback !== undefined) return fallback;
+    if (typeof v !== 'number' || !(v >= min && v <= max)) throw new Oops(400, `${label} should be a number from ${min} to ${max}.`);
+    return v;
+  };
+  return { lat: n(b.lat, 'Latitude', -90, 90), lng: n(b.lng, 'Longitude', -180, 180),
+    heading: n(b.heading, 'Direction', 0, 360, null), pitch: n(b.pitch, 'Tilt', -90, 90, 0), fov: n(b.fov, 'Zoom', 10, 120, 90) };
 }
 
 export function checkHouse(b) {
