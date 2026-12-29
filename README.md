@@ -2,8 +2,8 @@
 
 **Live site:** https://realtyreality.realtyvsreality.workers.dev
 
-Compares a house's asking price (Realty) with its starting price plus 4% a year (Reality). People can comment, tag
-the work done, and post houses.
+Compares a house's asking price (Realty) with its starting price plus 4% a year (Reality). People can comment, say
+what they'd pay, tag the work done, and post houses.
 
 ## Run it on your own computer
 
@@ -96,9 +96,10 @@ sample houses ───────────────────┘
 | `scripts/export.js` | Copies imported houses from your computer to the live site |
 | `server/seed.js` | The sample houses |
 | `public/js/app.js` | The pages |
+| `public/js/atlas.js` | The map, and the flight into a listing |
 | `public/js/chart.js` | The graph |
 | `public/js/camera.js` | Reads the camera angle out of a Google Street View link |
-| `public/js/house-art.js` | The before-and-after house drawings |
+| `public/js/house-art.js` | The before-and-after house drawings, and the street scene |
 
 ### The math
 
@@ -135,8 +136,28 @@ Cloudflare, add it under **Settings → Variables and Secrets** as a **Secret** 
 **What uses up photos.** Each photo shown is one pull from Google, for every visitor. The front page pulls a photo only when
 its card scrolls into view, and reuses it until the tab is closed or reloaded. Photos you upload never use a pull.
 
-Google doesn't allow Street View photos on the same screen as another company's map. So the map sits behind **Show map**, and
-the cards switch to drawings while it's open.
+Google doesn't allow Street View photos on the same screen as another company's map. So the front page's map sits behind
+**Show map**, and the cards switch to drawings while it's open.
+
+### Opening a listing
+
+1. Clicking a house clears the front page and shows the map with every house on it.
+2. The map flies down to that house while the listing loads (`public/js/atlas.js`).
+3. The listing slides up over the map. **Back** at the top right returns to the same spot on the front page.
+4. If the house has a Street View photo, the map fades to a painted street first, then the photo appears. That keeps to
+   Google's rule above. **Show map** swaps the map back in, with the drawing in place of the photo.
+
+People who ask their device for less motion skip the flight. Each flight loads about 200 map tiles on a big screen.
+
+### What users would pay
+
+Each listing has a **What would you pay?** box. The page shows the average, how far that is from the asking price, and a dot
+for every price posted. The front page shows the average too.
+
+- Each visitor gets one price per house. Posting again changes it.
+- Prices must be between a tenth of the asking price and double it, so a $1 joke can't wreck the average.
+- One internet connection can post or change a price 10 times a day per house.
+- Prices are anonymous. They're kept in the `offers` table, which the server creates by itself the first time it runs.
 
 ### The community parts
 

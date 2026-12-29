@@ -1,7 +1,7 @@
 // The API: takes a web Request, gives back a web Response. Runs the same on Node (node-server.js)
 // and Cloudflare (worker.js).
 import { createHmac, createHash, timingSafeEqual, randomUUID } from 'node:crypto';
-import { listHouses, getHouse, saveHouse, savePhoto, salt, REPORTS_TO_HIDE } from './db.js';
+import { listHouses, getHouse, saveHouse, savePhoto, salt, OFFERS, REPORTS_TO_HIDE } from './db.js';
 import { CATALOG, BY_KEY } from './catalog.js';
 import { streetView, bearing } from './streetview.js';
 
@@ -113,6 +113,20 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
       return getHouse(db, id, req.visitor, req.ipHash);
     }],
 
+    // What this visitor would pay. One price each: posting again replaces it.
+    ['POST', /^\/api\/houses\/(\d+)\/offers$/, async (req, [id], b) => {
+      await visible('house', id);
+      const { ask } = await db.prepare('SELECT ask_price AS ask FROM houses WHERE id = ?').get(id);
+      // Joke prices would wreck the average, so stay between a tenth of the asking price and double it.
+      const [low, high] = [Math.ceil(ask / 10), ask * 2];
+      if (!Number.isInteger(b.price) || b.price < low || b.price > high) {
+        throw new Oops(400, `Enter a price from $${low.toLocaleString('en-US')} to $${high.toLocaleString('en-US')}.`);
+      }
+      await limit(req, `offer-${id}`, 10, 1440); // stops one person from clearing cookies to vote all day
+      await db.prepare('INSERT OR REPLACE INTO offers VALUES (?,?,?,?)').run(id, req.visitor, b.price, new Date().toISOString());
+      return getHouse(db, id, req.visitor, req.ipHash);
+    }],
+
     ['POST', /^\/api\/comments\/(\d+)\/like$/, async (req, [id]) => {
       await visible('comment', id);
       await limit(req, 'like', 60, 10);
@@ -196,7 +210,10 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
   return async function handle(request, ip) {
     const headers = new Headers({ ...HEADERS, 'Cache-Control': 'no-store' });
     try {
-      key ??= await salt(db);
+      if (!key) {
+        await db.prepare(OFFERS).run();
+        key = await salt(db);
+      }
       const hash = (v) => createHmac('sha256', key).update(v).digest('hex').slice(0, 32);
       const { pathname } = new URL(request.url);
       const known = /(?:^|;\s*)visitor=([0-9a-f-]{36})(?:;|$)/.exec(request.headers.get('cookie') ?? '')?.[1];

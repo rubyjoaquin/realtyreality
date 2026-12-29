@@ -6,6 +6,14 @@ import { verdict } from '../public/js/math.js';
 export const SPOTTERS_NEEDED = 2;  // visitors who must tag an improvement before it counts
 export const REPORTS_TO_HIDE = 3;  // reports from different networks that hide a comment
 
+// What visitors would pay, one price each per house. Created here instead of in schema.sql because the live
+// database was set up before this existed: the server adds the table itself when it starts.
+export const OFFERS = `CREATE TABLE IF NOT EXISTS offers (
+  house_id INTEGER NOT NULL REFERENCES houses(id) ON DELETE CASCADE,
+  who TEXT NOT NULL, price INTEGER NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (house_id, who)
+)`;
+
 export const salt = async (db) => (await db.prepare("SELECT value FROM meta WHERE key = 'salt'").get()).value;
 
 /** Insert a house, or refresh the asking price of one we already have. Returns its id. */
@@ -39,10 +47,13 @@ const shape = (r) => ({
   mls: r.mls, purchasePrice: r.purchase_price, purchaseDate: r.purchase_date,
   askPrice: r.ask_price, listedDate: r.listed_date, updatedAt: r.updated_at,
   basis: r.basis, lot: r.lot, soldDate: r.sold_date, comments: r.comment_count, photoCredit: r.photo_credit, priorAsk: r.prior_ask,
+  offerCount: r.offer_count, offerAverage: r.offer_average,
 });
 
 const SELECT = `SELECT h.*, (SELECT COUNT(*) FROM comments c
   WHERE c.house_id = h.id AND c.status != 'hidden') AS comment_count,
+  (SELECT COUNT(*) FROM offers o WHERE o.house_id = h.id) AS offer_count,
+  (SELECT ROUND(AVG(price)) FROM offers o WHERE o.house_id = h.id) AS offer_average,
   (SELECT credit FROM photos p WHERE p.house_id = h.id) AS photo_credit,
   (SELECT price FROM prices a WHERE a.house_id = h.id AND a.kind = 'ask' AND a.date < h.listed_date
     AND a.date >= date(h.listed_date, '-24 months') ORDER BY a.date DESC LIMIT 1) AS prior_ask FROM houses h`;
@@ -64,6 +75,8 @@ export async function getHouse(db, id, who, net) {
     ...house,
     verdict: verdict(house),
     prices: await db.prepare('SELECT kind, date, price FROM prices WHERE house_id = ? ORDER BY date').all(id),
+    offers: (await db.prepare('SELECT price FROM offers WHERE house_id = ? ORDER BY price LIMIT 500').all(id)).map((o) => o.price),
+    myOffer: (await db.prepare('SELECT price FROM offers WHERE house_id = ? AND who = ?').get(id, who))?.price ?? null,
     improvements: spots.sort((a, b) => b.cost - a.cost),
     thread: (await db.prepare(`SELECT c.id, c.name, c.body, c.created_at AS createdAt,
         (SELECT COUNT(*) FROM likes l WHERE l.comment_id = c.id) AS likes,

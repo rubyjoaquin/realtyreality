@@ -132,6 +132,22 @@ test('the site', async (t) => {
     assert.equal(find(await tag('3.3.3.3')).counts, true);
   });
 
+  await t.test('people post what they would pay, one price each, and the average follows', async () => {
+    const ask = (await call('/api/houses/2')).data.askPrice;
+    const me = { Cookie: 'visitor=11111111-1111-4111-8111-111111111111' };
+    const you = { Cookie: 'visitor=22222222-2222-4222-8222-222222222222' };
+    const pay = (price, who) => call('/api/houses/2/offers', { price }, { ip: '6.6.6.6', ...who });
+    for (const bad of [1, ask * 3, 'lots', 200000.5, null]) assert.equal((await pay(bad, me)).status, 400);
+    await pay(ask, me);
+    await pay(ask - 50000, me); // changes my price, doesn't add another
+    const { data } = await pay(ask - 100000, you);
+    assert.deepEqual([data.offerCount, data.offerAverage, data.myOffer], [2, ask - 75000, ask - 100000]);
+    assert.deepEqual(data.offers, [ask - 100000, ask - 50000]);
+    assert.equal((await call('/api/houses')).data.find((x) => x.id === 2).offerAverage, ask - 75000);
+    for (let i = 0; i < 10; i++) await pay(ask, me);
+    assert.equal((await pay(ask, me)).status, 429);
+  });
+
   await t.test('three reports hide a comment, and an admin can bring it back', async () => {
     const id = (await call('/api/houses/3/comments', { name: 'Ann', body: 'Too much.' }, { ip: '4.4.4.9' })).data.thread[0].id;
     for (const ip of ['4.4.4.1', '4.4.4.1', '4.4.4.2']) await call(`/api/comments/${id}/report`, {}, { ip });
@@ -247,6 +263,13 @@ test('Street View: an admin can aim the camera and undo it', async () => {
   await aim({ reset: true });
   await photo();
   assert.match(last.get('location'), /Sample Street/);
+});
+
+test('the server adds the offers table to a database that was set up before it existed', async () => {
+  const db = openDb(':memory:');
+  await seed(db);
+  db.exec('DROP TABLE offers');
+  assert.equal((await createApi(db)(new Request('http://x/api/houses/1'), '1.1.1.1')).status, 200);
 });
 
 test('nothing in the browser code mentions a secret', () => {

@@ -1,8 +1,9 @@
-import { h, fill, api, money, monthYear, plural, held } from './dom.js';
-import { houseArt } from './house-art.js';
+import { h, fill, api, money, short, monthYear, plural, held } from './dom.js';
+import { houseArt, streetscape } from './house-art.js';
 import { priceChart } from './chart.js';
 import { receipt } from './math.js';
 import { readStreetLink } from './camera.js';
+import { placeMap, drawPins, fitAll, scenery, mapEl, heat, tag, placed } from './atlas.js';
 
 const main = document.getElementById('main');
 const pages = [
@@ -10,22 +11,46 @@ const pages = [
 ];
 
 let visit = 0;
+let homeScroll = 0;            // where the front page was, so Back lands in the same spot
+let known = [];                // houses from the last front page, so a listing can fly to one before it loads
+history.scrollRestoration = 'manual';
+
 async function go(push) {
-  if (push) history.pushState({}, '', push);
+  const fromHome = main.className === 'home';
+  if (fromHome) homeScroll = scrollY;
+  if (push) history.pushState({ inside: true }, '', push);
   const mine = ++visit;
   const [re, page] = pages.find(([r]) => r.test(location.pathname)) ?? [null, lost];
+  const args = re ? location.pathname.match(re).slice(1) : [];
   try {
-    const view = await page(...(re ? location.pathname.match(re).slice(1) : []));
+    let flight = false;
+    const target = page === housePage && fromHome && push && known.find((x) => String(x.id) === args[0]);
+    const loading = Promise.resolve(page(...args));
+    if (placed(target)) {
+      // The front page goes first: its photos and the map can't share a screen.
+      const mapOpen = mapEl.isConnected;
+      main.className = 'over';
+      main.replaceChildren();
+      scrollTo(0, 0);
+      flight = scenery.fly(target, known, mapOpen);
+    }
+    const [view, flew] = await Promise.all([loading, flight]);
     if (mine !== visit) return;
     document.title = view.title ? `${view.title} | Realty vs. Reality` : 'Realty vs. Reality';
     main.className = view.cls ?? '';
     main.replaceChildren(...view.nodes);
-    view.ready?.();
+    if (page !== housePage) scenery.leave();
+    view.ready?.(flew);
   } catch (e) {
-    if (mine === visit) main.replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'That didn\'t load'), h('p', {}, e.message), h('a', { href: '/', 'data-link': true }, 'Back to the houses')));
+    if (mine !== visit) return;
+    scenery.leave();
+    main.className = '';
+    main.replaceChildren(h('div', { class: 'page' }, h('h1', {}, 'That didn\'t load'), h('p', {}, e.message), h('a', { href: '/', 'data-link': true }, 'Back to the houses')));
   }
-  if (push) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
+  scrollTo(0, page === home && !push ? homeScroll : 0);
+  if (push) main.focus({ preventScroll: true });
 }
+new ResizeObserver(([bar]) => document.documentElement.style.setProperty('--head', `${bar.target.offsetHeight}px`)).observe(document.querySelector('.top'));
 addEventListener('popstate', () => go());
 document.addEventListener('click', (e) => {
   const a = e.target.closest('a[data-link]');
@@ -63,20 +88,46 @@ function streetPhoto(house) {
   return streetPhotos.get(house.id);
 }
 
-/** The big picture on a house page: an uploaded photo, else Street View, else the drawing. */
+/** The big picture on a house page: an uploaded photo, else Street View, else the drawing.
+ *  Google doesn't allow Street View on the same screen as another company's map. So the map behind the listing fades
+ *  out before the photo comes in, and the photo makes way for the drawing before the map comes back. */
 function mainPicture(house) {
-  const note = h('figcaption', { class: 'dim' }, house.photoCredit ? `Photo: ${house.photoCredit}` : 'Drawing, not a photo of this house.');
+  const note = h('figcaption', { class: 'dim' });
+  const drawing = picture(house, { slider: true });
   const real = house.source !== 'sample';
-  const figure = h('figure', {}, picture(house, { slider: true }), note,
+  const figure = h('figure', {}, drawing, note,
     real ? h('a', { class: 'btn ghost street', href: streetLink(house), target: '_blank', rel: 'noopener' }, house.lat == null ? 'See it on Google Maps' : 'See it on Google Street View') : null);
-  if (hasStreet(house)) {
-    streetPhoto(house).then(({ img, date, credit }) => {
-      figure.firstChild.replaceWith(img);
-      fill(note, `${credit}${date ? `, ${monthYear(date)}` : ''}. The camera may be off or the photo out of date. `,
-        h('a', { href: 'https://policies.google.com/privacy', target: '_blank', rel: 'noopener' }, 'Google privacy policy'));
-    }).catch(() => { /* no photo there, or today's limit is used up: keep the drawing */ });
+  const toggle = h('button', { class: 'btn ghost', hidden: true, onclick: () => show(toggle.dataset.showing !== 'photo') }, 'Show map');
+  let photo;
+
+  const caption = () => fill(note, house.photoCredit ? `Photo: ${house.photoCredit}` : 'Drawing, not a photo of this house.');
+  async function show(asPhoto) {
+    toggle.dataset.showing = asPhoto ? 'photo' : 'map';
+    toggle.textContent = asPhoto ? 'Show map' : 'Show photo';
+    if (!asPhoto) {
+      figure.firstChild.replaceWith(drawing);
+      caption();
+      scenery.map(house);
+      return;
+    }
+    await scenery.paint();
+    if (!figure.isConnected || toggle.dataset.showing !== 'photo') return;
+    figure.firstChild.replaceWith(photo.img);
+    fill(note, `${photo.credit}${photo.date ? `, ${monthYear(photo.date)}` : ''}. The camera may be off or the photo out of date. `,
+      h('a', { href: 'https://policies.google.com/privacy', target: '_blank', rel: 'noopener' }, 'Google privacy policy'));
   }
-  return figure;
+  caption();
+
+  return { figure, toggle, async ready(flew) {
+    if (!hasStreet(house)) { if (!flew) scenery.map(house); return; }
+    if (!flew) scenery.paint();
+    try {
+      [photo] = await Promise.all([streetPhoto(house), new Promise((done) => { setTimeout(done, flew ? 1500 : 0); })]);
+      if (!figure.isConnected) return;
+      toggle.hidden = !placed(house);
+      show(true);
+    } catch { if (figure.isConnected && !flew) scenery.map(house); } // no photo there, or today's limit is used up: keep the drawing
+  } };
 }
 
 const overText = (v) => (v.overPct > 0 ? `${Math.round(v.overPct)}% over reality` : `${Math.abs(Math.round(v.overPct))}% under reality`);
@@ -96,22 +147,23 @@ function card(house) {
   const max = Math.max(house.askPrice, v.reality);
   const bar = (cls, name, n) => h('div', { class: `duel ${cls}` }, h('span', {}, name), h('b', {}, money(n)),
     h('i', { vars: { '--w': `${(n / max) * 100}%` } }));
-  return h('a', { class: 'card', href: `/house/${house.id}`, 'data-link': true, 'data-id': house.id },
-    picture(house),
+  return h('a', { class: `card ${heat(v.overPct)}`, href: `/house/${house.id}`, 'data-link': true, 'data-id': house.id },
+    picture(house), h('b', { class: 'flag' }, tag(v.overPct)),
     h('div', { class: 'card-body' },
       h('h3', {}, house.address),
       h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}`, house.source === 'sample' ? h('span', { class: 'sample' }, 'Made-up sample') : null),
       bar('realty', 'Realty', house.askPrice), bar('reality', 'Reality', v.reality),
-      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${BASIS[house.basis].card} ${monthYear(house.purchaseDate)} at ${money(house.purchasePrice)}. ${house.basis !== 'list' && house.priorAsk && house.priorAsk < house.askPrice ? `Listed before at ${money(house.priorAsk)}. ` : ''}${plural(house.comments, 'comment')}.`)));
+      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${BASIS[house.basis].card} ${monthYear(house.purchaseDate)} at ${money(house.purchasePrice)}. ${house.basis !== 'list' && house.priorAsk && house.priorAsk < house.askPrice ? `Listed before at ${money(house.priorAsk)}. ` : ''}${plural(house.comments, 'comment')}.`),
+      house.offerCount ? h('p', { class: 'crowd' }, 'Users would pay ', h('b', {}, money(house.offerAverage))) : null));
 }
 
 async function home() {
   const all = await api('/houses');
+  known = all;
   const list = h('div', { class: 'cards' });
   const count = h('p', { class: 'count', 'aria-live': 'polite' });
-  const mapEl = h('div', { id: 'map', 'aria-label': 'Map of houses' });
   const split = h('div', { class: 'split' });
-  let map; let pins; let fitted = '';
+  let fitted = '';
 
   // Pull a street photo only once its card scrolls into view. Google doesn't allow Street View on the same
   // screen as another company's map, so the cards go back to drawings while the map is open.
@@ -135,32 +187,25 @@ async function home() {
       : [h('p', { class: 'empty' }, all.length ? 'No houses match.' : 'No houses yet.')]));
     seen.disconnect();
     if (!mapped()) for (const x of shown.filter(hasStreet)) seen.observe(list.querySelector(`[data-id="${x.id}"]`));
-    drawPins(shown);
+    pin(shown);
   };
 
-  function drawPins(shown) {
-    if (!map || !mapped()) return;
-    pins.clearLayers();
-    const placed = shown.filter((x) => x.lat != null && x.lng != null);
-    for (const x of placed) {
-      const pct = Math.round(x.verdict.overPct);
-      const label = h('span', { class: x.verdict.overPct > 5 ? 'realty' : 'reality' }, `${pct > 0 ? '+' : ''}${pct}%`);
-      L.marker([x.lat, x.lng], { title: `${x.address}, ${overText(x.verdict)}`, alt: x.address, riseOnHover: true,
-        icon: L.divIcon({ className: 'pin', html: label, iconSize: [52, 26], iconAnchor: [26, 32] }) })
-        .on('click', () => go(`/house/${x.id}`))
-        .on('mouseover mouseout', (e) => list.querySelector(`[data-id="${x.id}"]`)?.classList.toggle('lit', e.type === 'mouseover'))
-        .addTo(pins);
-    }
-    const ids = placed.map((x) => x.id).sort().join();
-    if (placed.length && ids !== fitted) { map.fitBounds(placed.map((x) => [x.lat, x.lng]), { padding: [45, 45], maxZoom: 14 }); fitted = ids; }
+  function pin(shown) {
+    if (!mapped() || !placeMap(split)) return;
+    drawPins(shown, { on: (type, x) => {
+      if (type === 'click') go(`/house/${x.id}`);
+      else list.querySelector(`[data-id="${x.id}"]`)?.classList.toggle('lit', type === 'mouseover');
+    } });
+    const ids = shown.filter(placed).map((x) => x.id).sort().join();
+    if (ids && ids !== fitted) { fitAll(shown); fitted = ids; }
   }
 
   const showMap = h('button', { class: 'btn ghost map-toggle', 'aria-pressed': 'false', onclick: () => {
     const on = split.classList.toggle('mapped');
     showMap.textContent = on ? 'Hide map' : 'Show map';
     showMap.setAttribute('aria-pressed', on);
-    if (on) startMap();
-    map?.invalidateSize(); fitted = ''; render();
+    if (!on) mapEl.remove();
+    fitted = ''; render();
   } }, 'Show map');
 
   split.append(
@@ -172,32 +217,26 @@ async function home() {
           Object.entries(sorts).map(([k, [name]]) => h('option', { value: k, selected: k === filters.sort }, name))),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: filters.flips, onchange: (e) => { filters.flips = e.target.checked; render(); } }), 'Quick flips only'),
         showMap),
-      count, list),
-    mapEl);
+      count, list));
 
-  return { cls: 'home', nodes: [split], ready() {
-    render();
-  } };
-
-  function startMap() {
-    if (window.L && !map) {
-      map = L.map(mapEl, { scrollWheelZoom: true }).setView([39.5, -98.35], 4);
-      map.attributionControl.setPrefix(false);
-      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
-      pins = L.layerGroup().addTo(map);
-    }
-  }
+  // Every house added up, as two yard signs.
+  const total = (f) => all.reduce((n, x) => n + f(x), 0);
+  const sign = (cls, name, n) => h('div', { class: `sign ${cls}` }, h('span', {}, name), h('b', {}, short(n)));
+  const banner = h('div', { class: 'banner' }, streetscape(), all.length ? h('div', { class: 'signs' },
+    sign('realty', `Realty, all ${all.length}`, total((x) => x.askPrice)), sign('reality', `Reality, all ${all.length}`, total((x) => x.verdict.reality))) : null);
+  return { cls: 'home', nodes: [banner, split], ready: render };
 }
 
 // --- one house -----------------------------------------------------------------------
 async function housePage(id) {
   let house = await api(`/houses/${id}`);
   const catalog = await api('/catalog');
-  const work = h('section'); const thread = h('div');
+  const work = h('section', { class: 'work' }); const thread = h('div');
+  const shot = mainPicture(house); const crowd = h('div', { class: 'side users' }); const tally = h('div', { class: 'tally' });
   const v = house.verdict;
   const facts = [house.beds != null && plural(house.beds, 'bed'), house.baths != null && plural(house.baths, 'bath'),
     house.sqft && `${house.sqft.toLocaleString('en-US')} sq ft`, house.lot && (house.lot >= 21780 ? `${(house.lot / 43560).toFixed(1)} acre lot` : `${house.lot.toLocaleString('en-US')} sq ft lot`), house.yearBuilt && `built ${house.yearBuilt}`].filter(Boolean).join(', ');
-  const update = (fresh) => { house = fresh; drawWork(); drawThread(); };
+  const update = (fresh) => { house = fresh; drawWork(); drawThread(); drawOffers(); };
 
   function drawWork() {
     const counted = house.improvements.filter((i) => i.counts);
@@ -253,21 +292,59 @@ async function housePage(id) {
   h('label', {}, 'Comment', h('textarea', { name: 'body', required: true, maxlength: 600, rows: 3 })),
   h('p', { class: 'dim' }, 'No owner names, phone numbers or links.'), err, h('button', { class: 'btn' }, 'Post comment'));
 
-  drawWork(); drawThread();
+  // --- what people would pay
+  const payErr = h('p', { class: 'err', role: 'alert' });
+  const price = h('input', { name: 'price', inputmode: 'numeric', required: true, autocomplete: 'off', maxlength: 12, value: house.myOffer?.toLocaleString('en-US'),
+    oninput: () => { const n = price.value.split('.')[0].replace(/\D/g, ''); price.value = n && Number(n).toLocaleString('en-US'); } });
+  const payBtn = h('button', { class: 'btn' });
+  const payForm = h('form', { onsubmit: async (e) => {
+    e.preventDefault();
+    payBtn.disabled = true; payErr.textContent = '';
+    try { update(await api(`/houses/${id}/offers`, { price: Number(price.value.replace(/\D/g, '')) })); } catch (e2) { payErr.textContent = e2.message; }
+    payBtn.disabled = false;
+  } }, h('label', {}, 'I would pay', h('span', { class: 'cash' }, price)), payBtn, payErr);
+  const pay = h('section', { class: 'pay' }, h('h2', {}, 'What would you pay?'), h('div', { class: 'pay-grid' }, payForm, tally));
+
+  function drawOffers() {
+    const { offers, offerCount: count, offerAverage: avg } = house;
+    const people = `Average of ${plural(count, 'price')}`;
+    payBtn.textContent = house.myOffer == null ? 'Post my price' : 'Change my price';
+    fill(crowd, h('span', {}, 'Users would pay'), count ? [h('strong', {}, money(avg)), h('small', {}, people)]
+      : h('button', { type: 'button', class: 'btn', onclick: () => { pay.scrollIntoView({ behavior: 'smooth', block: 'center' }); price.focus({ preventScroll: true }); } }, 'Post the first price'));
+    if (!count) { fill(tally, h('p', {}, 'No prices posted yet.')); return; }
+    const off = avg - house.askPrice;
+    const ends = [...offers, house.askPrice, v.reality];
+    const [low, high] = [Math.min(...ends), Math.max(...ends)];
+    const at = (n) => ({ '--x': `${high > low ? ((n - low) / (high - low)) * 100 : 50}%` });
+    const mark = (cls, name, n) => h('div', { class: `mark ${cls}${n > (low + high) / 2 ? ' flip' : ''}`, vars: at(n) }, h('span', {}, `${name} ${short(n)}`));
+    fill(tally, h('p', { class: 'dim' }, people), h('p', { class: 'answer', 'aria-live': 'polite' }, money(avg)),
+      h('p', {}, Math.abs(off) < 1 ? 'Right at the asking price.' : `${money(Math.abs(off))} ${off < 0 ? 'below' : 'above'} asking.`),
+      h('div', { class: 'line-up', role: 'img', 'aria-label': `Prices posted run from ${money(offers[0])} to ${money(offers.at(-1))}.` },
+        offers.map((n) => h('i', { vars: at(n), class: n === house.myOffer ? 'me' : null })), mark('realty', 'Realty', house.askPrice), mark('reality', 'Reality', v.reality)));
+  }
+
+  const back = h('button', { class: 'btn back', onclick: async () => {
+    sheet.classList.add('sink');
+    await new Promise((done) => { setTimeout(done, 220); });
+    if (history.state?.inside) history.back(); else go('/');
+  } }, 'Back');
+
+  drawWork(); drawThread(); drawOffers();
   const sales = house.prices.filter((p) => p.kind === 'sale');
   const taxes = house.prices.filter((p) => p.kind === 'assessed');
   const asks = house.prices.filter((p) => p.kind === 'ask');
   const change = house.askPrice - house.purchasePrice;
 
-  return { title: house.address, cls: 'page', nodes: [
+  const sheet = h('article', { class: 'sheet' },
     house.source === 'sample' ? h('p', { class: 'notice' }, 'Sample house. The address and numbers are made up.') : null,
-    h('div', { class: 'head' }, h('div', {}, h('h1', {}, house.address), h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}${facts ? `. ${facts}` : ''}`))),
+    h('div', { class: 'head' }, h('div', {}, h('h1', {}, house.address), h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}${facts ? `. ${facts}` : ''}`)), h('b', { class: `stamp ${heat(v.overPct)}` }, overText(v))),
     h('div', { class: 'hero' },
-      mainPicture(house),
+      shot.figure,
       h('div', { class: 'verdict' },
         h('div', { class: 'side realty' }, h('span', {}, 'Realty'), h('strong', {}, money(house.askPrice)), h('small', {}, 'Asking price')),
         h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, `${money(house.purchasePrice)} in ${monthYear(house.purchaseDate)}, plus 4% a year`)),
-        h('p', { class: 'stamp' }, h('b', {}, overText(v))))),
+        crowd)),
+    pay,
     h('section', {}, h('h2', {}, house.basis === 'sale' ? 'What they paid' : 'Starting price'),
       h('p', { class: 'punch' }, `${BASIS[house.basis].did} `, h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}${house.soldDate ? `, then sold in ${monthYear(house.soldDate)}` : ''}. Listed ${held(v.monthsHeld)} later, ${change < 0 ? 'down' : 'up'} ${money(Math.abs(change))}.`),
       house.basis === 'sale' ? null : h('p', { class: 'dim' }, house.soldDate ? 'The sale price isn\'t public, so this uses the last list price before the sale.' : 'No recent sale price is public for this house.'),
@@ -277,14 +354,15 @@ async function housePage(id) {
         h('dl', {}, h('dt', {}, 'List prices'), asks.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`)),
           asks.at(-1)?.price !== house.askPrice ? h('dd', {}, `${money(house.askPrice)} now`) : null, house.mls ? h('dd', { class: 'dim' }, `via ${house.mls}`) : null))),
     work,
-    h('section', {}, h('h2', {}, 'Price history'), priceChart(house)),
+    h('section', { class: 'history' }, h('h2', {}, 'Price history'), priceChart(house)),
     h('section', { class: 'should' }, h('h2', {}, 'At 4% a year'),
       h('p', { class: 'answer' }, money(v.reality)),
       h('p', {}, `At 3%: ${money(v.low)}. At 5%: ${money(v.high)}.`),
       v.catchUpYear > new Date().getUTCFullYear() ? h('p', { class: 'punch' }, 'Reaches the asking price in ', h('b', {}, String(v.catchUpYear)), '.') : null),
-    h('section', {}, h('h2', {}, 'Comments'), form, thread),
-    h('p', { class: 'dim foot' }, `Numbers last updated ${monthYear(house.updatedAt)}. `, reportButton('houses', house.id, 'Report a problem')),
-  ].filter(Boolean) };
+    h('section', { class: 'talk' }, h('h2', {}, 'Comments'), form, thread),
+    h('p', { class: 'dim foot' }, `Numbers last updated ${monthYear(house.updatedAt)}. `, reportButton('houses', house.id, 'Report a problem')));
+  return { title: house.address, cls: 'over', nodes: [h('div', { class: 'corner' }, shot.toggle, back), sheet],
+    ready(flew) { if (flew) sheet.classList.add('rise'); shot.ready(flew); } };
 }
 
 function remembered() { try { return localStorage.getItem('name') ?? ''; } catch { return ''; } }

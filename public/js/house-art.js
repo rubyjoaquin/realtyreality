@@ -63,6 +63,22 @@ function scene(id, flipped) {
   );
 }
 
+/** A street of houses. Every third one has been flipped. Sky and lawn colors come from the stylesheet. */
+export function streetscape() {
+  const tree = (x, k) => s('g', { transform: `translate(${x} 232) scale(${k})` }, r(-7, -74, 14, 74, '#7a5a3f'),
+    s('circle', { cx: 0, cy: -104, r: 46, fill: '#3f8f5a' }), s('circle', { cx: -28, cy: -78, r: 28, fill: '#55a568' }));
+  const cloud = (x, y, k) => p('M0 0h120a24 24 0 0 0-8-46 38 38 0 0 0-70-10A28 28 0 0 0 0 0z', '#fff', { transform: `translate(${x} ${y}) scale(${k})`, opacity: 0.9 });
+  const homes = Array.from({ length: 10 }, (_, i) => {
+    const flipped = i % 3 === 2;
+    return s('g', { transform: `translate(${i * 262 - 60} 71) scale(.68)` }, shell((i * 2 + 1) % 3, flipped ? FLIPPED : LIVED[(i * 3) % LIVED.length], flipped));
+  });
+  return s('svg', { viewBox: '0 0 2500 260', preserveAspectRatio: 'xMidYMax slice', class: 'streetscape', 'aria-hidden': 'true' },
+    s('circle', { cx: 1545, cy: 48, r: 26, fill: '#ffc83d' }), cloud(420, 70, 0.8), cloud(980, 52, 0.6), cloud(1290, 78, 0.7), cloud(1900, 60, 0.9),
+    p('M0 200 Q300 110 640 180 T1240 170 T1880 175 T2500 160 V260 H0Z', '#9ed3b0'),
+    r(0, 226, 2500, 34, '#6db56f'),
+    [0, 1, 3, 4, 6, 7, 9].map((i) => tree(i * 262 + 235, 0.62 + (i % 3) * 0.12)), homes);
+}
+
 let n = 0;
 /** One drawing, split down the middle: lived-in on the left, flipped on the right. Only quick flips get the split. */
 export function houseArt(id, { slider = false, flipped = true } = {}) {
