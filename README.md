@@ -137,14 +137,12 @@ Cloudflare, add it under **Settings → Variables and Secrets** as a **Secret** 
 its card scrolls into view, and reuses it until the tab is closed or reloaded. Photos you upload never use a pull.
 
 Google doesn't allow Street View photos on the same screen as another company's map. So on the front page the map sits
-on the right of the first row of houses (on top, on a phone). Cards show a small graph while the map is on screen, and switch to street photos once it
-has scrolled away. **Hide map** shows the photos right away.
+on the right of the first houses (on top, on a phone). Street photos come in on the cards once the map has scrolled away.
+**Hide map** shows them right away. Houses beside the map show just their numbers.
 
-### The summary strip
+### The numbers on top
 
-Above the list: total asking price, total reality, the median gap, and how many houses are over reality. Every house is a
-dot, placed by how far its asking price is from reality. Click one to open it. Searching or filtering updates all of it.
-The graph on each card runs from the starting price to today, with the gap shaded.
+Total asking price, total reality, the median gap, and how many houses are over reality. Searching or filtering updates them.
 
 ### Opening a listing
 

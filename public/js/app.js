@@ -1,6 +1,6 @@
 import { h, fill, api, money, short, monthYear, plural, held } from './dom.js';
 import { houseArt } from './house-art.js';
-import { priceChart, sparkline } from './chart.js';
+import { priceChart } from './chart.js';
 import { receipt } from './math.js';
 import { readStreetLink } from './camera.js';
 import { placeMap, drawPins, fitAll, scenery, mapEl, heat, tag, placed } from './atlas.js';
@@ -76,6 +76,7 @@ const streetLink = (house) => (house.lat == null
 
 // Every Street View photo costs one pull from the daily allowance, so a photo that has loaded is reused until the tab closes.
 const streetPhotos = new Map();
+const noPhoto = new Set(); // houses Google has nothing for, or that we asked about after the daily limit
 const hasStreet = (house) => house.streetView && house.source !== 'sample' && !house.photoCredit;
 function streetPhoto(house) {
   if (!streetPhotos.has(house.id)) {
@@ -83,6 +84,7 @@ function streetPhoto(house) {
       const img = h('img', { class: 'art photo', alt: `Street view of ${house.address}`, onload: () => done({ ...info, img }), onerror: fail });
       img.src = `/api/houses/${house.id}/street.jpg`;
     }));
+    wait.catch(() => noPhoto.add(house.id));
     streetPhotos.set(house.id, wait);
   }
   return streetPhotos.get(house.id);
@@ -149,7 +151,8 @@ function card(house) {
   const bar = (cls, name, n) => h('div', { class: `duel ${cls}` }, h('span', {}, name), h('b', {}, money(n)),
     h('i', { vars: { '--w': `${(n / max) * 100}%` } }));
   return h('a', { class: `card ${heat(v.overPct)}`, href: `/house/${house.id}`, 'data-link': true, 'data-id': house.id },
-    house.photoCredit ? picture(house) : sparkline(house), h('b', { class: 'flag' }, tag(v.overPct)),
+    h('div', { class: `shot${house.photoCredit ? ' own' : hasStreet(house) && !noPhoto.has(house.id) ? '' : ' none'}` },
+      house.photoCredit ? picture(house) : null, h('b', { class: 'flag' }, tag(v.overPct))),
     h('div', { class: 'card-body' },
       h('h3', {}, house.address),
       h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}`, house.source === 'sample' ? h('span', { class: 'sample' }, 'Made-up sample') : null),
@@ -158,7 +161,7 @@ function card(house) {
       house.offerCount ? h('p', { class: 'crowd' }, 'Users would pay ', h('b', {}, money(house.offerAverage))) : null));
 }
 
-/** The strip above the list: totals, and every house placed by how far its asking price is from reality. */
+/** The numbers above the list. They cover whatever the search and filters show. */
 function overview(shown) {
   if (!shown.length) return [];
   const total = (f) => shown.reduce((n, x) => n + f(x), 0);
@@ -167,23 +170,8 @@ function overview(shown) {
   const median = (pcts[Math.floor(half)] + pcts[Math.ceil(half) - 1]) / 2;
   const stat = (name, value, cls) => h('div', {}, h('dt', {}, name), h('dd', { class: cls }, value));
 
-  const low = Math.min(-25, Math.floor(pcts[0] / 25) * 25); const high = Math.max(50, Math.ceil(pcts.at(-1) / 25) * 25);
-  const at = (p) => ((p - low) / (high - low)) * 100;
-  const step = high - low > 400 ? 100 : 50;
-  const ticks = Array.from({ length: Math.floor(high / step) + 1 }, (_, i) => i * step);
-  const stacks = new Map();
-  const dots = [...shown].sort((a, b) => a.verdict.overPct - b.verdict.overPct).map((x) => {
-    const slot = Math.round(at(x.verdict.overPct) / 3);
-    const up = stacks.get(slot) ?? 0;
-    stacks.set(slot, up + 1);
-    const label = `${x.address}: ${overText(x.verdict)}`;
-    return h('a', { href: `/house/${x.id}`, 'data-link': true, tabindex: -1, title: label, 'aria-label': label, class: heat(x.verdict.overPct), vars: { '--x': `${slot * 3}%`, '--up': up } });
-  });
-  return [
-    h('dl', { class: 'stats' }, stat('Realty, total asking', short(total((x) => x.askPrice)), 'realty'), stat('Reality, total at 4%', short(total((x) => x.verdict.reality)), 'reality'),
-      stat('Median vs. reality', tag(median)), stat('Over reality', `${pcts.filter((p) => p > 0).length} of ${pcts.length}`)),
-    h('figure', { class: 'spread', vars: { '--rows': Math.max(...stacks.values()) } }, h('figcaption', {}, 'Asking price vs. reality, by house'),
-      h('div', { class: 'dots' }, ticks.map((t) => h('span', { class: t ? 'at' : 'at zero', vars: { '--x': `${at(t)}%` } }, h('i', {}, t ? `+${t}%` : 'Reality'))), dots))];
+  return [h('dl', { class: 'stats' }, stat('Realty, total asking', short(total((x) => x.askPrice)), 'realty'), stat('Reality, total at 4%', short(total((x) => x.verdict.reality)), 'reality'),
+    stat('Median vs. reality', tag(median)), stat('Over reality', `${pcts.filter((p) => p > 0).length} of ${pcts.length}`))];
 }
 
 async function home() {
@@ -195,8 +183,8 @@ async function home() {
   const summary = h('section', { class: 'summary', 'aria-label': 'All houses at a glance' });
   let fitted = '';
 
-  // Google doesn't allow Street View on the same screen as another company's map. So cards show a graph while the map
-  // is on or near the screen, and street photos once it has scrolled away. A photo is only pulled when its card is in view.
+  // Google doesn't allow Street View on the same screen as another company's map. So street photos stay
+  // off the cards while the map is on or near the screen, and come in once it has scrolled away. A photo is only pulled when its card is in view.
   const mapped = () => split.classList.contains('mapped');
   const cardOf = (x) => list.querySelector(`[data-id="${x.id}"]`);
   let shown = [];
@@ -207,18 +195,24 @@ async function home() {
       if (!isIntersecting) continue;
       seen.unobserve(target);
       streetPhoto(all.find((x) => String(x.id) === target.dataset.id)).then(({ img }) => {
-        if (target.isConnected && !mapNear) target.firstChild.replaceWith(img);
-      }).catch(() => { /* no photo there, or today's limit is used up: keep the graph */ });
+        if (target.isConnected && !mapNear) target.querySelector('.shot').prepend(img);
+      }).catch(() => target.querySelector('.shot').classList.add('none'));
     }
   });
+  // Cards beside the map can never show a street photo, so they skip the empty space for one.
+  const tuck = () => {
+    const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
+    const beside = mapped() && mapEl.parentNode === list && columns > 2 ? (columns - 2) * 2 : 0;
+    [...list.querySelectorAll('.card')].forEach((c, i) => c.classList.toggle('beside', i < beside));
+  };
   const lookForPhotos = () => { seen.disconnect(); for (const x of shown.filter(hasStreet)) seen.observe(cardOf(x)); };
   // Runs on every scroll, which the browser does before it draws, so the two never share even one frame.
   const checkMap = () => {
-    if (!split.isConnected) { removeEventListener('scroll', checkMap); removeEventListener('resize', checkMap); return; }
+    if (!split.isConnected) { removeEventListener('scroll', checkMap); removeEventListener('resize', checkMap); removeEventListener('resize', tuck); return; }
     const near = mapped() && mapEl.getBoundingClientRect().bottom > -160;
     if (near === mapNear) return;
     mapNear = near;
-    if (near) for (const x of shown.filter(hasStreet)) cardOf(x).firstChild.replaceWith(sparkline(x));
+    if (near) for (const x of shown.filter(hasStreet)) cardOf(x).querySelector('img')?.remove();
     lookForPhotos();
   };
 
@@ -231,6 +225,8 @@ async function home() {
     list.append(...(shown.length ? shown.map(card)
       : [h('p', { class: 'empty' }, all.length ? 'No houses match.' : 'No houses yet.')]));
     lookForPhotos();
+    if (mapped()) placeMap(list);
+    tuck();
     pin();
     fill(summary, ...overview(shown));
   };
@@ -264,7 +260,7 @@ async function home() {
         showMap),
       count, list));
 
-  return { cls: 'home', nodes: [summary, split], ready() { render(); addEventListener('scroll', checkMap, { passive: true }); addEventListener('resize', checkMap); } };
+  return { cls: 'home', nodes: [summary, split], ready() { render(); addEventListener('scroll', checkMap, { passive: true }); addEventListener('resize', checkMap); addEventListener('resize', tuck); } };
 }
 
 // --- one house -----------------------------------------------------------------------

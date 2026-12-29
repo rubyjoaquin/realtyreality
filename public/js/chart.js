@@ -2,25 +2,6 @@
 import { h, s, money, short, monthYear } from './dom.js';
 import { grow, yearsBetween, RATE_LOW, RATE_HIGH } from './math.js';
 
-/** The card-sized graph: starting price to today, asking price against 4% a year. */
-export function sparkline(house) {
-  const from = house.purchasePrice; const { reality } = house.verdict; const ask = house.askPrice;
-  const all = [from, reality, ask];
-  const low = Math.min(...all); const span = Math.max(...all) - low || 1;
-  const y = (v) => 158 - ((v - low) / span) * 104;
-  const x0 = 24; const x1 = 296;
-  const over = ask > reality;
-  const text = (x, yy, anchor, t) => s('text', { x, y: yy, 'text-anchor': anchor, class: 'tick' }, t);
-  return s('svg', { viewBox: '0 0 320 200', class: 'art spark', role: 'img',
-    'aria-label': `Graph: ${money(from)} in ${monthYear(house.purchaseDate)}. Asking ${money(ask)}, against ${money(reality)} at 4% a year.` },
-  [54, 106, 158].map((gy) => s('line', { x1: x0, x2: x1, y1: gy, y2: gy, class: 'grid' })),
-  s('path', { d: `M${x0} ${y(from)}L${x1} ${y(ask)}V${y(reality)}Z`, class: over ? 'gap over' : 'gap' }),
-  s('path', { d: `M${x0} ${y(from)}L${x1} ${y(reality)}`, class: 'line reality' }),
-  s('path', { d: `M${x0} ${y(from)}L${x1} ${y(ask)}`, class: 'line realty' }),
-  s('circle', { cx: x1, cy: y(reality), r: 5, class: 'dot reality' }), s('circle', { cx: x1, cy: y(ask), r: 5, class: 'dot realty' }),
-  text(x0, 184, 'start', `${monthYear(house.purchaseDate)}, ${short(from)}`), text(x1, 184, 'end', 'Today'));
-}
-
 const DAY = 864e5;
 const M = { top: 26, right: 96, bottom: 30, left: 52 };
 
