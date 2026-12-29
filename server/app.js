@@ -72,16 +72,18 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
     ['GET', /^\/api\/houses\/(\d+)\/street$/, async (req, [id]) => {
       await visible('house', id);
       await limit(req, 'street', 120, 10);
-      const found = await street?.find(await place(id));
+      const house = await place(id);
+      const found = house.camera?.off ? null : await street?.find(house);
       if (!found) throw new Oops(404, 'No street photo for that house.');
       return { date: found.date, credit: found.credit };
     }],
     ['GET', /^\/api\/houses\/(\d+)\/street\.jpg$/, async (req, [id]) => {
       await visible('house', id);
-      if (!street) throw new Oops(404, 'No street photo for that house.');
+      const house = await place(id);
+      if (!street || house.camera?.off) throw new Oops(404, 'No street photo for that house.');
       await limit(req, 'street-photo', 40, 60);
       await limit(req, 'street-photo-all', STREET_VIEWS_A_DAY, 1440, 'everyone');
-      return new Picture(await street.image(await place(id)));
+      return new Picture(await street.image(house));
     }],
 
     ['POST', /^\/api\/houses$/, async (req, _, b) => {
@@ -154,7 +156,8 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
       return { ok: true };
     }],
 
-    // Aim the Street View camera. Leave heading out to face the house. Send { reset: true } to undo.
+    // Aim the Street View camera. Leave heading out to face the house. Send { reset: true } to undo,
+    // or { off: true } to show the drawing instead.
     ['POST', /^\/api\/admin\/houses\/(\d+)\/camera$/, async (req, [id], b) => {
       await requireAdmin(req);
       const house = await place(id);
@@ -162,6 +165,10 @@ export function createApi(db, { adminToken = '', secureCookies = false, streetVi
       if (!street) throw new Oops(400, 'Street View is switched off. Set STREETVIEW_KEY to turn it on.');
       if (b.reset) {
         await db.prepare("DELETE FROM meta WHERE key = 'camera:' || ?").run(String(Number(id)));
+        return { ok: true };
+      }
+      if (b.off) {
+        await db.prepare("INSERT OR REPLACE INTO meta VALUES ('camera:' || ?, ?)").run(String(Number(id)), '{"off":true}');
         return { ok: true };
       }
       const camera = checkCamera(b);

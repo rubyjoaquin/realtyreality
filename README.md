@@ -125,7 +125,8 @@ has nothing within 150 meters. How it works:
 3. The site stops at 300 photos a day, which keeps it under Google's free 10,000 a month. After that, drawings come back.
 
 **Wrong angle?** Open the house in Google Street View on a computer, turn and zoom until it looks right, copy the link from
-the address bar, and paste it under **Aim the Street View camera** in `/admin`. **Use Google's angle** undoes it.
+the address bar, and paste it under **Aim the Street View camera** in `/admin`. **Use Google's angle** undoes it, and
+**Use the drawing** turns Street View off for that house.
 
 To get a key: create a [Google Cloud](https://console.cloud.google.com) project with billing on, enable **Street View Static
 API**, and make an API key restricted to that one API. Set a daily quota of 300 there too, as a second safety net. On

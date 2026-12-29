@@ -240,6 +240,9 @@ test('Street View: an admin can aim the camera and undo it', async () => {
   assert.equal((await (await aim({ lat: 43.5995, lng: -116.2, fov: 40 })).json()).camera.heading, 0); // house is due north
   await photo();
   assert.deepEqual(['location', 'heading', 'fov'].map((k) => last.get(k)), ['43.5995,-116.2', '0', '40']);
+  assert.equal((await aim({ off: true })).status, 200);
+  assert.equal((await photo()).status, 404);
+  assert.equal((await api(new Request('http://x/api/houses/1/street'), '1.1.1.1')).status, 404);
   await aim({ reset: true });
   await photo();
   assert.match(last.get('location'), /Sample Street/);

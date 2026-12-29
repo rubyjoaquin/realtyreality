@@ -357,16 +357,16 @@ function adminPage() {
     } catch (e) { err.textContent = e.message; out.replaceChildren(); }
   }
   const aimed = h('p', { role: 'status' });
-  const aim = async (e, reset) => {
+  const aim = async (e, instead) => {
     e.preventDefault();
     const form = e.target.closest('form');
     const f = new FormData(form);
     try {
-      const camera = reset ? { reset: true } : readStreetLink(f.get('link'));
+      const camera = instead ?? readStreetLink(f.get('link'));
       if (!camera) throw new Error('That isn\'t a full Street View link. Copy it from the address bar, not the Share button.');
       if (!f.get('id')) throw new Error('Add the house number.');
       await api(`/admin/houses/${f.get('id')}/camera`, camera, auth());
-      fill(aimed, reset ? 'Back to Google\'s own angle. ' : 'Saved. ', h('a', { href: `/house/${f.get('id')}`, 'data-link': true }, 'See the house'));
+      fill(aimed, instead?.off ? 'Showing the drawing. ' : instead ? 'Back to Google\'s own angle. ' : 'Saved. ', h('a', { href: `/house/${f.get('id')}`, 'data-link': true }, 'See the house'));
     } catch (e2) { aimed.textContent = e2.message; }
   };
   return { title: 'Admin', cls: 'page narrow', nodes: [h('h1', {}, 'Admin'),
@@ -384,7 +384,8 @@ function adminPage() {
     h('form', { class: 'say', onsubmit: (e) => aim(e) },
       h('label', {}, 'House number (the number in its page address)', h('input', { name: 'id', type: 'number', min: 1, required: true })),
       h('label', {}, 'Street View link', h('input', { name: 'link', autocomplete: 'off' })), aimed,
-      h('div', { class: 'pair' }, h('button', { class: 'btn' }, 'Save camera'), h('button', { type: 'button', class: 'btn ghost', onclick: (e) => aim(e, true) }, 'Use Google\'s angle')))] };
+      h('div', { class: 'pair' }, h('button', { class: 'btn' }, 'Save camera'), h('button', { type: 'button', class: 'btn ghost', onclick: (e) => aim(e, { reset: true }) }, 'Use Google\'s angle'),
+        h('button', { type: 'button', class: 'btn ghost', onclick: (e) => aim(e, { off: true }) }, 'Use the drawing')))] };
 }
 
 function lost() {
