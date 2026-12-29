@@ -41,19 +41,25 @@ export async function saveHouse(db, h) {
 export const savePhoto = (db, id, { type, bytes, credit }) =>
   db.prepare('INSERT OR REPLACE INTO photos VALUES (?,?,?,?)').run(id, type, bytes, credit);
 
+const tax = (v) => (v ? { date: v.slice(0, 10), price: Number(v.slice(11)) } : null); // '2022-01-01 325900'
+
 const shape = (r) => ({
   id: r.id, source: r.source, address: r.address, city: r.city, state: r.state, zip: r.zip,
   lat: r.lat, lng: r.lng, beds: r.beds, baths: r.baths, sqft: r.sqft, yearBuilt: r.year_built,
   mls: r.mls, purchasePrice: r.purchase_price, purchaseDate: r.purchase_date,
   askPrice: r.ask_price, listedDate: r.listed_date, updatedAt: r.updated_at,
   basis: r.basis, lot: r.lot, soldDate: r.sold_date, comments: r.comment_count, photoCredit: r.photo_credit, priorAsk: r.prior_ask,
-  offerCount: r.offer_count, offerAverage: r.offer_average,
+  tax2020: tax(r.tax_2020), taxFirst: tax(r.tax_first), offerCount: r.offer_count, offerAverage: r.offer_average,
 });
 
 const SELECT = `SELECT h.*, (SELECT COUNT(*) FROM comments c
   WHERE c.house_id = h.id AND c.status != 'hidden') AS comment_count,
   (SELECT COUNT(*) FROM offers o WHERE o.house_id = h.id) AS offer_count,
   (SELECT ROUND(AVG(price)) FROM offers o WHERE o.house_id = h.id) AS offer_average,
+  (SELECT date || ' ' || price FROM prices t WHERE t.house_id = h.id AND t.kind = 'assessed' AND t.date BETWEEN '2019-01-01' AND '2020-12-31'
+    ORDER BY t.date DESC LIMIT 1) AS tax_2020,
+  (SELECT date || ' ' || price FROM prices t WHERE t.house_id = h.id AND t.kind = 'assessed' AND t.date >= '2021-01-01'
+    ORDER BY t.date LIMIT 1) AS tax_first,
   (SELECT credit FROM photos p WHERE p.house_id = h.id) AS photo_credit,
   (SELECT price FROM prices a WHERE a.house_id = h.id AND a.kind = 'ask' AND a.date < h.listed_date
     AND a.date >= date(h.listed_date, '-24 months') ORDER BY a.date DESC LIMIT 1) AS prior_ask FROM houses h`;

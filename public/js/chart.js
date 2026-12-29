@@ -6,17 +6,21 @@ const DAY = 864e5;
 const M = { top: 26, right: 96, bottom: 30, left: 52 };
 
 export function priceChart(house) {
-  const bought = Date.parse(house.purchaseDate);
+  const from = house.verdict.start;
+  const bought = Date.parse(from.date);
   const now = Math.max(Date.now(), Date.parse(house.listedDate));
-  const start = bought - Math.min(Math.max(now - bought, 540 * DAY), 3650 * DAY) * 0.6;
-  const at = (t, rate) => grow(house.purchasePrice, yearsBetween(house.purchaseDate, new Date(t)), rate);
+  const start = from.covid ? Math.min(bought - (now - bought) * 0.12, ...house.prices.map((p) => Date.parse(p.date) - 90 * DAY))
+    : bought - Math.min(Math.max(now - bought, 540 * DAY), 3650 * DAY) * 0.6;
+  const at = (t, rate) => grow(from.price, yearsBetween(from.date, new Date(t)), rate);
 
   const points = [
     ...house.prices.filter((p) => p.kind !== 'assessed').map((p) => ({ t: Date.parse(p.date), v: p.price, kind: p.kind })),
-    ...(house.basis === 'assessed' ? [{ t: bought, v: house.purchasePrice, kind: 'start' }] : []),
+    ...(['assessed', 'estimate'].includes(from.kind) ? [{ t: bought, v: from.price, kind: 'start' }] : []),
     { t: now, v: house.askPrice, kind: 'ask' },
   ].filter((p) => p.t >= start && p.t <= now).sort((a, b) => a.t - b.t);
   const assessed = house.prices.filter((p) => p.kind === 'assessed').map((p) => ({ t: Date.parse(p.date), v: p.price })).filter((p) => p.t >= start && p.t <= now);
+
+  const first0 = points.findIndex((p) => p.kind === 'start'); // an estimate, and the line to the next real price, are drawn dashed
 
   const rough = Math.max(...points.map((p) => p.v), at(now, RATE_HIGH), ...assessed.map((p) => p.v)) * 1.05;
   const mag = 10 ** Math.floor(Math.log10(rough / 4));
@@ -64,13 +68,14 @@ export function priceChart(house) {
       s('path', { d: `${line(curve(RATE_HIGH))}${line(curve(RATE_LOW).reverse()).replace('M', 'L')}Z`, class: 'range' }),
       ...assessed.map((p) => s('circle', { cx: x(p.t), cy: y(p.v), r: 4, class: 'assessed' })),
       s('path', { d: line(curve()), class: 'line reality' }),
-      s('path', { d: line(points), class: 'line realty' }),
+      from.kind === 'estimate' ? s('path', { d: line(points.slice(first0, first0 + 2)), class: 'line realty guess' }) : '',
+      ...(from.kind === 'estimate' ? [points.slice(0, first0), points.slice(first0 + 1)] : [points]).filter((ps) => ps.length > 1).map((ps) => s('path', { d: line(ps), class: 'line realty' })),
       s('circle', { cx: x(now), cy: y(at(now)), r: 5, class: 'dot reality' }),
-      ...points.map((p) => s('circle', { cx: x(p.t), cy: y(p.v), r: 5, class: 'dot realty' })));
+      ...points.map((p) => s('circle', { cx: x(p.t), cy: y(p.v), r: 5, class: `dot realty${p.kind === 'start' && from.kind === 'estimate' ? ' guess' : ''}` })));
 
     // Purchase label, then the two end labels, pushed apart if the prices nearly agree.
     const tight = x(bought) - M.left < 100;
-    svg.append(s('text', { x: x(bought) - (tight ? 0 : 4), y: y(house.purchasePrice) + (tight ? 21 : -12), 'text-anchor': tight ? 'middle' : 'end', class: 'label' }, `${{ sale: 'Bought', list: 'Listed', assessed: 'Assessed' }[house.basis]} ${short(house.purchasePrice)}`));
+    svg.append(s('text', { x: x(bought) - (tight ? 0 : 4), y: y(from.price) + (tight ? 21 : -12), 'text-anchor': tight ? 'middle' : 'end', class: 'label' }, `${{ sale: 'Bought', list: 'Listed', assessed: 'Assessed', estimate: '2020 est.' }[from.kind]} ${short(from.price)}`));
     const ends = [['Realty', house.askPrice], ['Reality', at(now)]].map(([name, v]) => ({ name, v, y: y(v) })).sort((a, b) => a.y - b.y);
     const gap = 34 - (ends[1].y - ends[0].y);
     if (gap > 0) { ends[0].y -= gap / 2; ends[1].y += gap / 2; }
@@ -93,7 +98,7 @@ export function priceChart(house) {
       const last = points.filter((p) => p.t <= t + 15 * DAY).at(-1);
       const tax = assessed.filter((p) => p.t <= t).at(-1);
       const rows = [
-        last && ['realty', money(last.v), { ask: 'Asking', sale: 'Last sold for', start: 'Assessed' }[last.kind]],
+        last && ['realty', money(last.v), { ask: 'Asking', sale: 'Last sold for', start: from.kind === 'estimate' ? '2020 estimate' : 'Assessed' }[last.kind]],
         t >= bought - 15 * DAY && ['reality', money(at(t)), '4% a year'],
         t >= bought - 15 * DAY && ['range', `${short(at(t, RATE_LOW))}–${short(at(t, RATE_HIGH))}`, '3–5% range'],
         tax && ['assessed', money(tax.v), 'Tax-assessed'],
@@ -127,8 +132,8 @@ export function priceChart(house) {
     return h('details', {}, h('summary', {}, 'See the numbers as a table'),
       h('div', { class: 'scroll' }, h('table', {},
         h('thead', {}, h('tr', {}, ...['Date', 'What happened', 'Price', '4% a year says'].map((t) => h('th', {}, t)))),
-        h('tbody', {}, house.prices.map((p) => h('tr', {}, h('td', {}, monthYear(p.date)), h('td', {}, names[p.kind]),
-          h('td', {}, money(p.price)), h('td', {}, p.date >= house.purchaseDate ? money(at(Date.parse(p.date))) : '–'))),
+        h('tbody', {}, from.kind === 'estimate' ? h('tr', {}, h('td', {}, 'Early 2020'), h('td', {}, 'Estimate'), h('td', {}, money(from.price)), h('td', {}, money(from.price))) : null, house.prices.map((p) => h('tr', {}, h('td', {}, monthYear(p.date)), h('td', {}, names[p.kind]),
+          h('td', {}, money(p.price)), h('td', {}, p.date >= from.date ? money(at(Date.parse(p.date))) : '–'))),
         h('tr', {}, h('td', {}, 'Today'), h('td', {}, 'Asking'), h('td', {}, money(house.askPrice)), h('td', {}, money(at(now)))))))
     );
   }

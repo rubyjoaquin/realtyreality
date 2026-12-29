@@ -2,7 +2,7 @@
 
 **Live site:** https://realtyreality.realtyvsreality.workers.dev
 
-Compares a house's asking price (Realty) with its starting price plus 4% a year (Reality). People can comment, say
+Compares a house's asking price (Realty) with its early 2020, pre-Covid value plus 4% a year (Reality). People can comment, say
 what they'd pay, tag the work done, and post houses.
 
 ## Run it on your own computer
@@ -56,7 +56,25 @@ npm run import -- --near 43.60,-116.35 --near 43.60,-116.62 --radius 12 --limit 
 The importer uses [RentCast](https://www.rentcast.io/api): one request per search (up to 500 listings), then one
 per house for sales and tax assessments. Houses relisted for more than before go first. New construction is skipped. `--limit` is how many houses to save. `--max-calls` is the most requests it may spend.
 
-### Starting price
+### The pre-Covid starting point
+
+`startOf` in `public/js/math.js` picks the number Reality grows from. Nothing extra is stored: it's worked out from the tax
+assessments already in the `prices` table each time a page loads. Best first:
+
+1. **A real 2020 or 2019 tax assessment.**
+2. **An estimate for early 2020**, for Boise-area houses built before 2020. It takes the earliest assessment after 2020 and
+   moves it back with the federal [house price index for Boise](https://fred.stlouisfed.org/series/ATNHPIUS14260Q):
+   `assessment × index in early 2020 ÷ index in the assessment year`, rounded to the nearest $1,000.
+3. **The last known price** (below), for every other house.
+
+Estimates are marked as estimates on the cards, the house page and the graph (dashed line, hollow dot). They assume a house
+rose with the area, so they can't see remodels, additions or rezoning. **Don't quote one as a fact about a single house.**
+
+When a county sends the real numbers, add them to `prices` as `assessed`, dated January 1 of that year. The estimate goes away by itself.
+
+Each spring, add the new first-quarter number to `BOISE` in `math.js`, and update `latest`.
+
+### Last known price
 
 Normally the last recorded sale. Idaho, Texas and some other states keep most sale prices private. With `--since 2022` the
 importer uses the first of these it finds, from 2022 on:
@@ -103,12 +121,12 @@ sample houses ───────────────────┘
 
 ### The math
 
-- `Reality = starting price × 1.04 ^ years since then`. The graph's shaded band uses 1.03 and 1.05.
+- `Reality = starting point × 1.04 ^ years since then`. The graph's shaded band uses 1.03 and 1.05.
 - `Gap = asking price − Reality`.
 - **"They want"** on each improvement is the gap split by likely cost. If gray paint is 30% of the likely cost, it
   gets 30% of the gap. Sellers don't publish this, so the page says it's our arithmetic.
 - **"Reaches the asking price in"** is the year 4% growth would catch up with the asking price.
-- A **quick flip** is over reality, and was either relisted within 24 months of being bought, or relisted for at
+- A **quick flip** asks for more than 4% a year since the last known price (not since 2020), and was either relisted within 24 months of being bought, or relisted for at
   least 15% more than its last list price.
 - Sales under $10,000 are ignored. They're usually family transfers recorded at $10.
 
@@ -142,7 +160,7 @@ on the right of the first houses (on top, on a phone). Street photos come in on 
 
 ### The numbers on top
 
-Total asking price, total reality, the median gap, and how many houses are over reality. Searching or filtering updates them.
+Total asking price, total reality, the median gap, and the median rise since early 2020. Searching or filtering updates them.
 
 ### Opening a listing
 

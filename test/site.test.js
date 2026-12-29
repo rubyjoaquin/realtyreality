@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { once } from 'node:events';
-import { verdict, receipt } from '../public/js/math.js';
+import { verdict, receipt, startOf } from '../public/js/math.js';
 import { client, toHouse, rank } from '../server/rentcast.js';
 import { saveHouse, listHouses } from '../server/db.js';
 import { openDb } from '../server/open.js';
@@ -282,4 +282,18 @@ test('nothing in the browser code mentions a secret', () => {
 test('Cloudflare serves pages with the same security headers', () => {
   const file = readFileSync('public/_headers', 'utf8');
   for (const [k, v] of Object.entries(HEADERS)) assert.ok(file.includes(`  ${k}: ${v}\n`), k);
+});
+
+test('Reality starts before Covid: a real assessment first, then a labeled estimate, then the last price', () => {
+  const house = { state: 'ID', lat: 43.6, lng: -116.3, yearBuilt: 1945, basis: 'list', purchasePrice: 500000, purchaseDate: '2025-05-01',
+    askPrice: 899900, listedDate: '2026-04-24', taxFirst: { date: '2024-01-01', price: 413000 } };
+  const est = startOf(house);
+  assert.deepEqual([est.kind, est.price, est.date], ['estimate', 271000, '2020-01-01']);
+  assert.equal(Math.round(verdict(house, '2026-12-29').rise), 232);
+  assert.deepEqual(startOf({ ...house, tax2020: { date: '2020-01-01', price: 300000 } }), { kind: 'assessed', covid: true, date: '2020-01-01', price: 300000 });
+  for (const other of [{ yearBuilt: 2020 }, { yearBuilt: null }, { state: 'AZ' }, { lat: null }, { taxFirst: null }]) {
+    assert.deepEqual([startOf({ ...house, ...other }).kind, startOf({ ...house, ...other }).price], ['list', 500000]);
+  }
+  // A flip is judged from the last price, so a house listed again for the same money isn't one.
+  assert.equal(verdict({ ...house, soldDate: '2025-05-14', purchasePrice: 899900 }, '2026-12-29').quickFlip, false);
 });

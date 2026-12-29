@@ -65,6 +65,9 @@ const BASIS = {
   list: { did: 'Listed at', card: 'Listed' },
   assessed: { did: 'County assessed at', card: 'Assessed' },
 };
+/** The number Reality grows from, in words. */
+const startWords = ({ kind, date, price }) => (kind === 'estimate' ? `${money(price)} in early 2020 (estimate)` : `${money(price)} in ${monthYear(date)}`);
+const change = (pct) => `${pct < 0 ? 'Down' : 'Up'} ${Math.abs(Math.round(pct))}%`;
 const picture = (house, opts = {}) => (house.photoCredit
   ? h('img', { class: 'art photo', src: `/api/houses/${house.id}/photo`, alt: `Photo of ${house.address}`, loading: 'lazy' })
   : houseArt(house.id, { flipped: house.verdict.quickFlip, ...opts }));
@@ -157,7 +160,7 @@ function card(house) {
       h('h3', {}, house.address),
       h('p', { class: 'dim' }, `${house.city}, ${house.state} ${house.zip}`, house.source === 'sample' ? h('span', { class: 'sample' }, 'Made-up sample') : null),
       bar('realty', 'Realty', house.askPrice), bar('reality', 'Reality', v.reality),
-      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${BASIS[house.basis].card} ${monthYear(house.purchaseDate)} at ${money(house.purchasePrice)}. ${house.basis !== 'list' && house.priorAsk && house.priorAsk < house.askPrice ? `Listed before at ${money(house.priorAsk)}. ` : ''}${plural(house.comments, 'comment')}.`),
+      h('p', { class: 'sum' }, h('b', {}, overText(v)), h('br'), `${v.start.kind === 'estimate' ? 'Early 2020 estimate:' : `${BASIS[v.start.kind].card} ${monthYear(v.start.date)} at`} ${money(v.start.price)}. ${v.start.covid ? `${change(v.rise)} since. ` : ''}${plural(house.comments, 'comment')}.`),
       house.offerCount ? h('p', { class: 'crowd' }, 'Users would pay ', h('b', {}, money(house.offerAverage))) : null));
 }
 
@@ -166,12 +169,13 @@ function overview(shown) {
   if (!shown.length) return [];
   const total = (f) => shown.reduce((n, x) => n + f(x), 0);
   const pcts = shown.map((x) => x.verdict.overPct).sort((a, b) => a - b);
-  const half = pcts.length / 2;
-  const median = (pcts[Math.floor(half)] + pcts[Math.ceil(half) - 1]) / 2;
+  const mid = (a) => (a[Math.floor(a.length / 2)] + a[Math.ceil(a.length / 2) - 1]) / 2;
+  const rises = shown.filter((x) => x.verdict.start.covid).map((x) => x.verdict.rise).sort((a, b) => a - b);
   const stat = (name, value, cls) => h('div', {}, h('dt', {}, name), h('dd', { class: cls }, value));
 
   return [h('dl', { class: 'stats' }, stat('Realty, total asking', short(total((x) => x.askPrice)), 'realty'), stat('Reality, total at 4%', short(total((x) => x.verdict.reality)), 'reality'),
-    stat('Median vs. reality', tag(median)), stat('Over reality', `${pcts.filter((p) => p > 0).length} of ${pcts.length}`))];
+    stat('Median vs. reality', tag(mid(pcts))),
+    rises.length ? stat('Median rise since 2020 (est.)', tag(mid(rises))) : stat('Over reality', `${pcts.filter((p) => p > 0).length} of ${pcts.length}`))];
 }
 
 async function home() {
@@ -369,7 +373,7 @@ async function housePage(id) {
   const sales = house.prices.filter((p) => p.kind === 'sale');
   const taxes = house.prices.filter((p) => p.kind === 'assessed');
   const asks = house.prices.filter((p) => p.kind === 'ask');
-  const change = house.askPrice - house.purchasePrice;
+  const since = house.askPrice - house.purchasePrice;
 
   const sheet = h('article', { class: 'sheet' },
     house.source === 'sample' ? h('p', { class: 'notice' }, 'Sample house. The address and numbers are made up.') : null,
@@ -378,11 +382,12 @@ async function housePage(id) {
       shot.figure,
       h('div', { class: 'verdict' },
         h('div', { class: 'side realty' }, h('span', {}, 'Realty'), h('strong', {}, money(house.askPrice)), h('small', {}, 'Asking price')),
-        h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, `${money(house.purchasePrice)} in ${monthYear(house.purchaseDate)}, plus 4% a year`)),
+        h('div', { class: 'side reality' }, h('span', {}, 'Reality'), h('strong', {}, money(v.reality)), h('small', {}, `${startWords(v.start)}, plus 4% a year`)),
         crowd)),
     pay,
-    h('section', {}, h('h2', {}, house.basis === 'sale' ? 'What they paid' : 'Starting price'),
-      h('p', { class: 'punch' }, `${BASIS[house.basis].did} `, h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}${house.soldDate ? `, then sold in ${monthYear(house.soldDate)}` : ''}. Listed ${held(v.monthsHeld)} later, ${change < 0 ? 'down' : 'up'} ${money(Math.abs(change))}.`),
+    v.start.covid ? sinceCovid(house) : null,
+    h('section', {}, h('h2', {}, house.basis === 'sale' ? 'What they paid' : v.start.covid ? 'Last known price' : 'Starting price'),
+      h('p', { class: 'punch' }, `${BASIS[house.basis].did} `, h('b', {}, money(house.purchasePrice)), ` in ${monthYear(house.purchaseDate)}${house.soldDate ? `, then sold in ${monthYear(house.soldDate)}` : ''}. Listed ${held(v.monthsHeld)} later, ${since < 0 ? 'down' : 'up'} ${money(Math.abs(since))}.`),
       house.basis === 'sale' ? null : h('p', { class: 'dim' }, house.soldDate ? 'The sale price isn\'t public, so this uses the last list price before the sale.' : 'No recent sale price is public for this house.'),
       h('div', { class: 'facts' },
         sales.length > 0 && h('dl', {}, h('dt', {}, 'Sales on record'), ...sales.map((p) => h('dd', {}, `${money(p.price)}, ${monthYear(p.date)}`))),
@@ -399,6 +404,18 @@ async function housePage(id) {
     h('p', { class: 'dim foot' }, `Numbers last updated ${monthYear(house.updatedAt)}. `, reportButton('houses', house.id, 'Report a problem')));
   return { title: house.address, cls: 'over', nodes: [h('div', { class: 'corner' }, shot.toggle, back), sheet],
     ready(flew) { if (flew) sheet.classList.add('rise'); shot.ready(flew); } };
+}
+
+/** Early 2020 to now: this house, the Boise area, and 4% a year. */
+function sinceCovid(house) {
+  const v = house.verdict; const { kind, from, date, price } = v.start;
+  const rows = [['realty', 'This house', v.rise], ['area', 'Boise area', v.market], ['reality', '4% a year', (v.reality / price - 1) * 100]].filter((r) => r[2] != null);
+  const most = Math.max(...rows.map((r) => r[2]), 1);
+  return h('section', { class: 'covid' }, h('h2', {}, 'Since before Covid'),
+    h('p', { class: 'punch' }, h('b', {}, money(price)), kind === 'estimate' ? ' in early 2020 (estimate). ' : ` in ${monthYear(date)}, assessed by the county. `, 'Asking ', h('b', {}, money(house.askPrice)), ' now.'),
+    rows.map(([cls, name, pct]) => h('div', { class: `duel ${cls}` }, h('span', {}, name), h('b', {}, tag(pct)), h('i', { vars: { '--w': `${(Math.max(pct, 0) / most) * 100}%` } }))),
+    kind === 'estimate' ? h('p', { class: 'dim' }, `The estimate takes the county's ${from.date.slice(0, 4)} assessment of ${money(from.price)} and moves it back to early 2020 using Boise-area price changes. It can't see remodels or additions, and this house may have been worth more or less. `,
+      h('a', { href: '/math', 'data-link': true }, 'How it works')) : null);
 }
 
 function remembered() { try { return localStorage.getItem('name') ?? ''; } catch { return ''; } }
@@ -473,7 +490,10 @@ function mathPage() {
   return { title: 'The math', cls: 'page narrow', nodes: [h('h1', {}, 'The math'),
     sec('Reality', 'The starting price, grown 4% a year to today. The shaded band on each graph is 3% to 5%.'),
     sec('Realty', 'The asking price.'),
-    sec('Starting price', 'The last recorded sale. Idaho and some other states keep sale prices private, so those houses start from a past list price or the county\'s assessed value. Each page says which.'),
+    sec('Starting price', 'Boise-area houses start in early 2020, right before Covid. If the county\'s 2019 or 2020 tax assessment is on file, the site uses it.',
+      'If not, the number is an estimate, and it says so. It takes the earliest assessment after 2020 and moves it back using the change in Boise-area prices. For example, prices there rose 53% from early 2020 to early 2024, so a house assessed at $459,000 in 2024 gets a 2020 estimate of $301,000.',
+      h('span', {}, 'The price changes come from the ', h('a', { href: 'https://fred.stlouisfed.org/series/ATNHPIUS14260Q', target: '_blank', rel: 'noopener noreferrer' }, 'federal house price index for Boise'), '. An estimate assumes the house moved with the area. It can\'t see a remodel, an addition or a rezoning.'),
+      'Houses elsewhere, and houses built in 2020 or later, start from the last sale, list price or assessment. Each page says which.'),
     sec('Cost of the work', 'Each improvement has an estimated cost for an average house. The amount over reality is split across the work in proportion to cost.'),
     sec('Limits', 'Local markets move faster or slower than 4%, and hidden repairs may not show up here. These are not appraisals.')] };
 }
