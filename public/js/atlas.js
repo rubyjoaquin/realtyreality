@@ -19,9 +19,10 @@ let map; let pins;
 /** Put the map inside `parent`. False if Leaflet didn't load. */
 export function placeMap(parent, corner = 'bottomright') {
   if (!window.L) return false;
-  parent.append(mapEl);
+  if (mapEl.parentNode !== parent) parent.append(mapEl);
   if (!map) {
-    map = L.map(mapEl, { scrollWheelZoom: true }).setView([39.5, -98.35], 4);
+    // The map scrolls with the page, so the wheel and one finger move the page. Zoom with the buttons or two fingers.
+    map = L.map(mapEl, { scrollWheelZoom: false, dragging: !matchMedia('(pointer: coarse)').matches }).setView([39.5, -98.35], 4);
     map.attributionControl.setPrefix(false);
     const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
     // OpenStreetMap's servers are free and shared, so a flight only loads every other zoom level.

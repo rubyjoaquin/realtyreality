@@ -227,7 +227,8 @@ async function home() {
     shown = all.filter((x) => (!filters.flips || x.verdict.quickFlip)
       && `${x.address} ${x.city} ${x.state} ${x.zip}`.toLowerCase().includes(q)).sort(sorts[filters.sort][1]);
     count.textContent = plural(shown.length, 'house');
-    list.replaceChildren(...(shown.length ? shown.map(card)
+    for (const el of [...list.children]) if (el !== mapEl) el.remove(); // the map sits among the cards; leave it be
+    list.append(...(shown.length ? shown.map(card)
       : [h('p', { class: 'empty' }, all.length ? 'No houses match.' : 'No houses yet.')]));
     lookForPhotos();
     pin();
@@ -235,7 +236,7 @@ async function home() {
   };
 
   function pin() {
-    if (!mapped() || !placeMap(split)) return;
+    if (!mapped() || !placeMap(list)) return;
     drawPins(shown, { on: (type, x) => {
       if (type === 'click') go(`/house/${x.id}`);
       else cardOf(x)?.classList.toggle('lit', type === 'mouseover');
